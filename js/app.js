@@ -1049,7 +1049,15 @@ function renderConfigForm() {
 
 function route() {
   const view = qs('view') || 'home';
+  const prevView = state.view;
   state.view = view;
+
+  // 离开播放视图时必须销毁播放器：仅隐藏容器不会停止 <video>，声音会继续在后台播放
+  if (prevView === 'player' && view !== 'player' && state.player) {
+    state.player.destroy();
+    state.player = null;
+    state.subtitleTracks = [];
+  }
 
   el.home.style.display = view === 'home' ? '' : 'none';
   el.searchResults.style.display = view === 'search' ? '' : 'none';

@@ -98,8 +98,13 @@ export class Player {
     this._teardownHls();
     this._teardownYt();
     this._clearSubtitleTracks();
+    // 先显式暂停并静音，否则部分浏览器在卸载 src 后仍会残留声音
+    try { this.video.pause(); } catch { /* ignore */ }
+    this.video.muted = true;
     this.video.removeAttribute('src');
-    this.video.load();
+    // 清掉 <source> 子节点（部分浏览器优先使用它）
+    while (this.video.firstChild) this.video.removeChild(this.video.firstChild);
+    try { this.video.load(); } catch { /* ignore */ }
   }
 
   _teardownHls() {
