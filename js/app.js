@@ -99,6 +99,13 @@ async function boot() {
 
   window.addEventListener('hashchange', route);
   route();
+
+  // 切换到其他标签页时暂停播放，避免后台继续出声
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && state.player && state.view === 'player') {
+      state.player.pause();
+    }
+  });
 }
 
 function cacheDom() {
