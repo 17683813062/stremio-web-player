@@ -2,6 +2,26 @@
 
 用网页界面浏览并播放 Stremio 插件提供的内容。**不绑定任何特定插件**——在设置里填入任意插件的 `manifest.json` 地址即可切换。
 
+## 〇、在线地址
+
+### 壳子本身
+
+| 用途 | 地址 |
+|---|---|
+| GitHub Pages 版 | `https://17683813062.github.io/stremio-web-player/` |
+| WorkBuddy 托管版 | `https://stremio-web-player.app.workbuddy.host/?sharecode=DOORFB77YV` |
+| 壳子仓库 | `https://github.com/17683813062/stremio-web-player` |
+
+### 可直接添加的插件
+
+| 插件 | manifest.json 地址 | 说明 |
+|---|---|---|
+| **韩小圈影视** | `https://17683813062.github.io/jennyhow-addon/manifest.json` | 韩剧/电影/综艺/动漫，播放直连 CDN，零后端 |
+| 静态插件示例 | `https://17683813062.github.io/stremio-addon/manifest.json` | 教学用的演示数据 |
+
+添加方式：**右上角齿轮 → 插件管理 → 粘贴 manifest.json 地址 → 添加**，
+添加后点条目右侧的「切换」即可激活，支持同时添加多个插件。
+
 ## 一、它是怎么工作的
 
 浏览器直接调用插件的 HTTP 接口，不需要后端代理：
@@ -16,7 +36,9 @@
    └─ GET {插件}/subtitles/{type}/{id}.json  → 字幕
 ```
 
-关键前提：**插件必须返回 `Access-Control-Allow-Origin` 头**，否则浏览器会拦截跨域请求。本项目配套的静态插件通过 GitHub Pages 的 `_headers` 文件实现了这一点。
+关键前提：**插件必须返回 `Access-Control-Allow-Origin` 头**，否则浏览器会拦截跨域请求。
+好消息是 GitHub Pages 对 `.json` 文件默认就返回 `Access-Control-Allow-Origin: *`，
+所以托管在 GitHub Pages 上的插件（含 `jennyhow-addon`）开箱即用，无需任何额外配置。
 
 ## 二、功能
 
