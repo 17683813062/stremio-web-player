@@ -24,27 +24,55 @@
 
   <div class="header-right">
     <span id="addonStatus" class="addon-status">未连接</span>
-    <button class="icon-btn" id="settingsBtn" title="设置">⚙</button>
+
+    <!-- 插件快速切换 -->
+    <div class="switcher" id="addonSwitcher">
+      <button class="switcher-btn" id="addonSwitchBtn" title="切换插件" aria-haspopup="listbox" aria-expanded="false">
+        <span class="switcher-label">插件</span>
+        <span class="caret">▾</span>
+      </button>
+      <div class="switcher-menu" id="addonSwitchMenu" role="listbox"></div>
+    </div>
+
+    <button class="icon-btn" id="settingsBtn" title="设置" aria-haspopup="dialog">⚙</button>
   </div>
 </header>
 
+<!-- 设置面板遮罩：点击空白处关闭 -->
+<div id="settingsOverlay" class="settings-overlay"></div>
+
 <!-- 设置面板 -->
-<aside id="settingsPanel" class="settings-panel">
-  <h2>设置</h2>
+<aside id="settingsPanel" class="settings-panel" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+  <div class="settings-head">
+    <h2 id="settingsTitle">设置</h2>
+    <button class="icon-btn" id="settingsCloseBtn" title="关闭设置" aria-label="关闭设置">✕</button>
+  </div>
 
-  <label class="cfg-row">
-    <span>插件地址</span>
-    <input id="addonUrlInput" type="text" placeholder="https://.../manifest.json">
-  </label>
-  <p class="hint">填入任意 Stremio 插件的 manifest.json 地址，保存后自动重连。</p>
+  <div class="settings-body">
+    <!-- 插件管理 -->
+    <section class="settings-block">
+      <h3>插件管理</h3>
+      <div id="addonList" class="addon-list"></div>
 
-  <hr>
+      <div class="addon-add">
+        <input id="addonUrlInput" type="text" placeholder="粘贴插件 manifest.json 地址…">
+        <button class="btn primary" id="addonAddBtn">添加</button>
+      </div>
+      <p class="hint">支持任意 Stremio 插件（HTTP transport）。地址可以是 manifest.json 本身，也可以是它所在的目录。</p>
+    </section>
 
-  <h3>插件配置</h3>
-  <div id="configForm"></div>
+    <hr>
 
-  <hr>
-  <button class="btn ghost full" id="clearDataBtn">清除本地观看记录</button>
+    <!-- 当前插件配置 -->
+    <section class="settings-block">
+      <h3>插件配置 <span id="configScopeName" class="scope-tag"></span></h3>
+      <div id="configForm"></div>
+    </section>
+
+    <hr>
+
+    <button class="btn ghost full" id="clearDataBtn">清除本地观看记录</button>
+  </div>
 </aside>
 
 <main id="app">
@@ -103,12 +131,5 @@
 <div id="toast" class="toast"></div>
 
 <script type="module" src="js/app.js"></script>
-<script>
-  // 清除本地数据按钮
-  document.getElementById('clearDataBtn').addEventListener('click', () => {
-    ['swp.progress', 'swp.recent', 'swp.favorites'].forEach((k) => localStorage.removeItem(k));
-    location.reload();
-  });
-</script>
 </body>
 </html>

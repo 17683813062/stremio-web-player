@@ -22,6 +22,10 @@ const state = {
   player: null,
   subtitleTracks: [],
   searchQuery: '',
+  /** 当前激活插件 id */
+  activeId: '',
+  /** 已添加插件列表 */
+  addonList: [],
 };
 
 const el = {};
@@ -68,8 +72,15 @@ async function boot() {
   cacheDom();
   bindEvents();
 
-  const saved = store.addonUrl.get();
-  await connect(saved || DEFAULT_ADDON);
+  // 旧版本只存了一个插件地址，先迁移成列表
+  store.migrateLegacyAddon();
+  state.addonList = store.addons.getAll();
+
+  const activeId = store.activeAddon.get();
+  const active = state.addonList.find((a) => a.id === activeId);
+  const url = active?.url || store.addonUrl.get() || DEFAULT_ADDON;
+
+  await connect(url, { addonId: active?.id || '' });
 
   window.addEventListener('hashchange', route);
   route();
@@ -83,6 +94,9 @@ function cacheDom() {
     'playerMeta', 'streamList', 'subtitleList', 'episodeList', 'backBtn',
     'playerBody', 'playBtn', 'progressBar', 'timeLabel', 'qualityBadge',
     'settingsPanel', 'configForm', 'addonStatus', 'resumeBanner', 'favRow',
+    'settingsOverlay', 'settingsCloseBtn', 'addonList', 'addonAddBtn',
+    'addonSwitcher', 'addonSwitchBtn', 'addonSwitchMenu', 'configScopeName',
+    'clearDataBtn',
   ];
   ids.forEach((id) => { el[id] = document.getElementById(id); });
 }
@@ -100,15 +114,37 @@ function bindEvents() {
     }
   });
 
-  el.settingsBtn.addEventListener('click', () => {
-    el.settingsPanel.classList.toggle('open');
-    if (el.settingsPanel.classList.contains('open')) renderConfigForm();
+  // 设置面板：开关
+  el.settingsBtn.addEventListener('click', () => toggleSettings());
+  el.settingsCloseBtn.addEventListener('click', () => closeSettings());
+  el.settingsOverlay.addEventListener('click', () => closeSettings());
+
+  // ESC 关闭设置面板 / 切换器
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (el.settingsPanel.classList.contains('open')) {
+      closeSettings();
+      return;
+    }
+    if (el.addonSwitcher.classList.contains('open')) {
+      closeSwitcher();
+    }
   });
 
-  el.addonUrlInput.addEventListener('change', async (e) => {
-    const url = e.target.value.trim();
-    if (!url) return;
-    await connect(url);
+  // 插件快速切换器
+  el.addonSwitchBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleSwitcher();
+  });
+  // 点击页面其他地方关闭切换器
+  document.addEventListener('click', (e) => {
+    if (!el.addonSwitcher.contains(e.target)) closeSwitcher();
+  });
+
+  // 添加插件
+  el.addonAddBtn.addEventListener('click', () => addAddonFromInput());
+  el.addonUrlInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') addAddonFromInput();
   });
 
   el.backBtn.addEventListener('click', () => {
@@ -118,9 +154,231 @@ function bindEvents() {
       setHash({ view: 'home' });
     }
   });
+
+  // 清除本地观看记录
+  el.clearDataBtn.addEventListener('click', () => {
+    ['swp.progress', 'swp.recent', 'swp.favorites'].forEach((k) => localStorage.removeItem(k));
+    toast('已清除本地观看记录');
+    location.reload();
+  });
 }
 
-async function connect(url) {
+/* ==================== 设置面板 ==================== */
+
+function toggleSettings() {
+  const isOpen = el.settingsPanel.classList.contains('open');
+  if (isOpen) {
+    closeSettings();
+  } else {
+    openSettings();
+  }
+}
+
+function openSettings() {
+  el.settingsPanel.classList.add('open');
+  el.settingsOverlay.classList.add('show');
+  document.body.classList.add('no-scroll');
+  renderAddonList();
+  renderConfigForm();
+}
+
+function closeSettings() {
+  el.settingsPanel.classList.remove('open');
+  el.settingsOverlay.classList.remove('show');
+  document.body.classList.remove('no-scroll');
+}
+
+/* ==================== 插件管理 ==================== */
+
+/** 渲染已添加插件列表 */
+function renderAddonList() {
+  const list = state.addonList;
+
+  if (!list.length) {
+    el.addonList.innerHTML = '<p class="hint">还没有添加任何插件。</p>';
+    return;
+  }
+
+  el.addonList.innerHTML = list.map((a) => {
+    const active = a.id === state.activeId;
+    const label = a.name || '未命名插件';
+    return `
+      <div class="addon-item ${active ? 'active' : ''}" data-id="${escapeHtml(a.id)}">
+        <div class="addon-item-main" role="button" tabindex="0" title="${escapeHtml(a.url)}">
+          ${a.logo
+            ? `<img class="addon-logo" src="${escapeHtml(a.logo)}" alt="" onerror="this.style.visibility='hidden'">`
+            : '<span class="addon-logo addon-logo-ph">◈</span>'}
+          <div class="addon-item-text">
+            <strong>${escapeHtml(label)}</strong>
+            <small>${a.version ? `v${escapeHtml(a.version)}` : escapeHtml(shortUrl(a.url))}</small>
+          </div>
+        </div>
+        ${active
+          ? '<span class="addon-current">当前</span>'
+          : `<button class="addon-use" data-use="${escapeHtml(a.id)}">切换</button>`}
+        <button class="addon-del" data-del="${escapeHtml(a.id)}" title="移除">✕</button>
+      </div>`;
+  }).join('');
+
+  // 切换到该插件
+  el.addonList.querySelectorAll('[data-use]').forEach((btn) => {
+    btn.addEventListener('click', () => switchAddon(btn.dataset.use));
+  });
+
+  // 移除该插件
+  el.addonList.querySelectorAll('[data-del]').forEach((btn) => {
+    btn.addEventListener('click', () => removeAddon(btn.dataset.del));
+  });
+
+  // 点击条目主体也能切换
+  el.addonList.querySelectorAll('.addon-item-main').forEach((node) => {
+    const id = node.closest('.addon-item')?.dataset.id;
+    if (!id || id === state.activeId) return;
+    node.addEventListener('click', () => switchAddon(id));
+    node.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        switchAddon(id);
+      }
+    });
+  });
+}
+
+function shortUrl(url) {
+  try {
+    const u = new URL(url);
+    return u.host + (u.pathname === '/' ? '' : u.pathname.replace(/\/manifest\.json$/i, ''));
+  } catch {
+    return url;
+  }
+}
+
+/** 添加插件：输入地址 → 连接 → 存入列表 */
+async function addAddonFromInput() {
+  const input = el.addonUrlInput;
+  const raw = input.value.trim();
+  if (!raw) {
+    toast('请先填写插件地址', 'warn');
+    input.focus();
+    return;
+  }
+
+  el.addonAddBtn.disabled = true;
+  el.addonAddBtn.textContent = '连接中…';
+
+  try {
+    const ok = await connect(raw);
+    if (ok) {
+      input.value = '';
+      toast('插件已添加并切换', 'ok');
+    }
+  } finally {
+    el.addonAddBtn.disabled = false;
+    el.addonAddBtn.textContent = '添加';
+  }
+}
+
+/** 切换到已添加的插件 */
+async function switchAddon(id) {
+  const item = state.addonList.find((a) => a.id === id);
+  if (!item || id === state.activeId) return;
+  closeSwitcher();
+  await connect(item.url, { addonId: id });
+  toast(`已切换到「${item.name}」`, 'ok');
+}
+
+/** 移除插件 */
+function removeAddon(id) {
+  const item = state.addonList.find((a) => a.id === id);
+  if (!item) return;
+
+  const wasActive = id === state.activeId;
+  state.addonList = store.addons.remove(id);
+  renderAddonList();
+  renderSwitcher();
+
+  if (wasActive) {
+    // 移除当前插件后，尝试连到剩下的第一个；没有则回落到默认插件
+    const next = state.addonList[0];
+    if (next) {
+      connect(next.url, { addonId: next.id });
+    } else {
+      state.activeId = '';
+      state.client = null;
+      state.manifest = null;
+      el.addonStatus.textContent = '未连接';
+      el.addonStatus.className = 'addon-status';
+      el.home.innerHTML = `
+        <div class="empty-state">
+          <h2>尚未添加插件</h2>
+          <p>在右上角设置中添加一个 Stremio 插件地址即可开始浏览。</p>
+          <button class="btn primary" id="emptyAddBtn">打开设置</button>
+        </div>`;
+      const btn = document.getElementById('emptyAddBtn');
+      if (btn) btn.addEventListener('click', () => openSettings());
+    }
+    toast(`已移除「${item.name}」`);
+  } else {
+    toast(`已移除「${item.name}」`);
+  }
+}
+
+/* ==================== 快速切换器 ==================== */
+
+function toggleSwitcher() {
+  if (el.addonSwitcher.classList.contains('open')) {
+    closeSwitcher();
+  } else {
+    openSwitcher();
+  }
+}
+
+function openSwitcher() {
+  renderSwitcher();
+  el.addonSwitcher.classList.add('open');
+  el.addonSwitchBtn.setAttribute('aria-expanded', 'true');
+}
+
+function closeSwitcher() {
+  el.addonSwitcher.classList.remove('open');
+  el.addonSwitchBtn.setAttribute('aria-expanded', 'false');
+}
+
+function renderSwitcher() {
+  const list = state.addonList;
+  const active = list.find((a) => a.id === state.activeId);
+
+  // 按钮上显示当前插件名
+  const label = el.addonSwitchBtn.querySelector('.switcher-label');
+  if (label) label.textContent = active ? (active.name || '未命名插件') : '未连接';
+
+  if (!list.length) {
+    el.addonSwitchMenu.innerHTML = '<div class="switcher-empty">尚未添加插件</div>';
+    return;
+  }
+
+  el.addonSwitchMenu.innerHTML = list.map((a) => `
+    <button class="switcher-item ${a.id === state.activeId ? 'active' : ''}" data-switch="${escapeHtml(a.id)}" role="option">
+      <span class="switcher-item-name">${escapeHtml(a.name || '未命名插件')}</span>
+      ${a.version ? `<span class="switcher-item-ver">v${escapeHtml(a.version)}</span>` : ''}
+      ${a.id === state.activeId ? '<span class="switcher-item-check">✓</span>' : ''}
+    </button>`).join('')
+    + '<button class="switcher-item switcher-manage" id="switcherManageBtn">管理插件…</button>';
+
+  el.addonSwitchMenu.querySelectorAll('[data-switch]').forEach((btn) => {
+    btn.addEventListener('click', () => switchAddon(btn.dataset.switch));
+  });
+
+  const manageBtn = el.addonSwitchMenu.querySelector('#switcherManageBtn');
+  if (manageBtn) {
+    manageBtn.addEventListener('click', () => {
+      closeSwitcher();
+      openSettings();
+    });
+  }
+}
+
+async function connect(url, { addonId = '' } = {}) {
   el.loading.classList.add('show');
   el.addonStatus.textContent = '正在连接插件…';
   el.addonStatus.className = 'addon-status';
@@ -130,25 +388,56 @@ async function connect(url) {
     const manifest = await client.manifest();
     state.client = client;
     state.manifest = manifest;
-    store.addonUrl.set(url);
+
+    // 登记到插件列表（同一地址只更新不重复添加）
+    const existed = store.addons.findByUrl(client.manifestUrl);
+    const entry = {
+      url: client.manifestUrl,
+      name: manifest.name || '未命名插件',
+      version: manifest.version || '',
+      logo: manifest.logo || '',
+    };
+    if (existed) entry.id = existed.id;
+
+    // 无论新增还是切换，都把插件登记进列表，方便后续快速切换
+    state.addonList = store.addons.upsert(entry);
+
+    // 确定当前激活的插件 id：优先用调用方指定（切换场景），否则用列表中匹配到的
+    const resolvedId = addonId
+      || state.addonList.find((a) => a.id === entry.id)?.id
+      || state.addonList.find((a) => a.url === client.manifestUrl)?.id
+      || '';
+    state.activeId = resolvedId;
+    if (resolvedId) {
+      store.activeAddon.set(resolvedId);
+    }
+    store.addonUrl.set(client.manifestUrl);
 
     el.addonUrlInput.value = client.manifestUrl;
     el.addonStatus.textContent = `已连接：${manifest.name} v${manifest.version}`;
     el.addonStatus.className = 'addon-status ok';
     el.loading.classList.remove('show');
 
+    renderAddonList();
+    renderSwitcher();
+    renderConfigForm();
+
     await buildHome();
     route();
+    return true;
   } catch (err) {
     el.loading.classList.remove('show');
     el.addonStatus.textContent = `连接失败：${err.message}`;
     el.addonStatus.className = 'addon-status error';
-    el.home.innerHTML = `
-      <div class="empty-state">
-        <h2>无法连接到插件</h2>
-        <p>${escapeHtml(err.message)}</p>
-        <p class="hint">请在右上角设置中检查插件地址。</p>
-      </div>`;
+    if (!state.client) {
+      el.home.innerHTML = `
+        <div class="empty-state">
+          <h2>无法连接到插件</h2>
+          <p>${escapeHtml(err.message)}</p>
+          <p class="hint">请在右上角设置中检查插件地址。</p>
+        </div>`;
+    }
+    return false;
   }
 }
 
@@ -544,7 +833,7 @@ async function renderPlayer(type, id, videoId) {
     bindSubtitleButtons();
 
     // 自动选源：优先可播的、画质符合用户偏好的
-    const preferred = store.userConfig.getOne('preferredQuality', '');
+    const preferred = store.userConfig.getOne('preferredQuality', '', state.activeId);
     let idx = 0;
     const prefIdx = state.currentStreams.findIndex((s) => detectQuality(s) === preferred);
     if (prefIdx >= 0) idx = prefIdx;
@@ -589,7 +878,7 @@ function handlePlayerState(evt) {
     }
     case 'ended': {
       // 自动播放下一集
-      const auto = store.userConfig.getOne('autoPlay', false);
+      const auto = store.userConfig.getOne('autoPlay', false, state.activeId);
       if (auto && state.currentMeta?.videos?.length) {
         const videos = state.currentMeta.videos;
         const i = videos.findIndex((v) => v.id === state.currentVideoId);
@@ -639,7 +928,13 @@ setInterval(() => {
 
 function renderConfigForm() {
   const cfg = state.manifest?.config || [];
-  const saved = store.userConfig.get();
+  const saved = store.userConfig.get(state.activeId);
+
+  // 标注配置属于哪个插件
+  const activeItem = state.addonList.find((a) => a.id === state.activeId);
+  if (el.configScopeName) {
+    el.configScopeName.textContent = activeItem ? `· ${activeItem.name}` : '';
+  }
 
   if (!cfg.length) {
     el.configForm.innerHTML = '<p class="hint">该插件未声明配置项。</p>';
@@ -675,9 +970,9 @@ function renderConfigForm() {
 
   el.configForm.querySelectorAll('[data-key]').forEach((input) => {
     const save = () => {
-      const all = store.userConfig.get();
+      const all = store.userConfig.get(state.activeId);
       all[input.dataset.key] = input.type === 'checkbox' ? input.checked : input.value;
-      store.userConfig.set(all);
+      store.userConfig.set(all, state.activeId);
       toast('配置已保存');
     };
     input.addEventListener('change', save);
