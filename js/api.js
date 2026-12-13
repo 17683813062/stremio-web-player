@@ -112,26 +112,85 @@ export class AddonClient {
   }
 
   /**
-   * 搜索。服务端搜索不可用时（静态插件常见 404）自动降级为客户端过滤。
+   * 取搜索索引（静态插件预生成的关键词→id 映射）。
+   * 文件名约定：catalog/{type}/{id}_search.json
+   * 不存在时返回 null，调用方降级为客户端过滤。
+   */
+  async searchIndex(type, id) {
+    const key = `idx:${type}/${id}`;
+    if (this._catalogCache.has(key)) return this._catalogCache.get(key);
+    let idx = null;
+    try {
+      idx = await this._get(`${this.base}/catalog/${type}/${id}_search.json`);
+    } catch {
+      idx = null;
+    }
+    this._catalogCache.set(key, idx);
+    return idx;
+  }
+
+  /**
+   * 用搜索索引匹配关键词。
+   * 匹配优先级：完全同名 > 索引关键词命中 > 名称子串包含
+   */
+  async searchByIndex(type, id, keyword) {
+    const idx = await this.searchIndex(type, id);
+    if (!idx) return null;
+
+    const kw = String(keyword || '').trim();
+    if (!kw) return [];
+    const lower = kw.toLowerCase();
+
+    // 1) 完全同名（含年份变体）
+    const exact = idx.names?.[kw] || [];
+    if (exact.length) return exact;
+
+    // 2) 索引关键词命中
+    const hit = idx.keywords?.[kw] || idx.keywords?.[lower] || [];
+    if (hit.length) return hit;
+
+    // 3) 名称子串包含（兜底）
+    const all = await this.catalog(type, id, null);
+    return all
+      .filter((m) => String(m.name || '').toLowerCase().includes(lower))
+      .map((m) => m.id);
+  }
+
+  /**
+   * 搜索。三级降级：
+   *   1) 服务端 search 参数（支持动态搜索的插件）
+   *   2) 静态搜索索引（预生成关键词表，支持拼音首字母/演员/别名）
+   *   3) 客户端名称过滤（最后的兜底）
    * @returns {Promise<{metas: Array, degraded: boolean}>}
    */
   async search(type, id, keyword, extra = {}) {
+    const kwRaw = String(keyword || '').trim();
+    if (!kwRaw) return { metas: [], degraded: true };
+
     const query = { ...extra, search: keyword };
+    // 1) 服务端搜索
     try {
       const metas = await this.catalog(type, id, query);
       if (metas.length) return { metas, degraded: false };
-      // 服务端返回空：再试一次不带 search 的完整目录，做客户端过滤
-      const all = await this.catalog(type, id, null);
-      const kw = keyword.toLowerCase();
-      const filtered = all.filter((m) => (m.name || '').toLowerCase().includes(kw));
-      return { metas: filtered, degraded: true };
-    } catch (err) {
-      // 服务端搜索路径不存在（静态插件 404）→ 客户端过滤兜底
-      const all = await this.catalog(type, id, null);
-      const kw = String(keyword || '').toLowerCase();
-      const filtered = all.filter((m) => (m.name || '').toLowerCase().includes(kw));
-      return { metas: filtered, degraded: true };
-    }
+    } catch { /* 静态插件无此路径，走索引 */ }
+
+    // 2) 静态搜索索引
+    try {
+      const ids = await this.searchByIndex(type, id, keyword);
+      if (ids && ids.length) {
+        const all = await this.catalog(type, id, null);
+        const byId = new Map(all.map((m) => [m.id, m]));
+        const metas = ids.map((x) => byId.get(x)).filter(Boolean);
+        if (metas.length) return { metas, degraded: true };
+      }
+    } catch { /* 索引不可用，走客户端过滤 */ }
+
+    // 3) 客户端名称过滤
+    const kw = String(keyword || '').trim().toLowerCase();
+    if (!kw) return { metas: [], degraded: true };
+    const all = await this.catalog(type, id, null);
+    const filtered = all.filter((m) => (m.name || '').toLowerCase().includes(kw));
+    return { metas: filtered, degraded: true };
   }
 
   async meta(type, id) {

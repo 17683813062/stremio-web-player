@@ -10,6 +10,8 @@ import { Player, sortStreams, detectQuality, isBrowserPlayable, ytThumb, escapeH
 import { languageName } from './subtitles.js';
 import * as store from './store.js';
 
+const PAGE_SIZE = 20;
+
 const DEFAULT_ADDON = 'https://17683813062.github.io/stremio-addon/manifest.json';
 
 const state = {
@@ -61,8 +63,21 @@ function toast(msg, kind = 'info') {
 
 function posterOf(meta) {
   if (!meta) return '';
-  if (meta.poster) return meta.poster;
-  if (meta.background) return meta.background;
+  return imgUrl(meta.poster) || imgUrl(meta.background) || '';
+}
+
+/**
+ * 取图片地址，兼容 Stremio 协议里的两种写法：
+ *   "poster": "https://..."            （规范字符串形式）
+ *   "poster": { "type": "poster", "url": "https://..." }  （部分插件用对象形式）
+ */
+function imgUrl(v) {
+  if (!v) return '';
+  if (typeof v === 'string') return v;
+  if (typeof v === 'object') {
+    if (typeof v.url === 'string') return v.url;
+    if (v.url && typeof v.url === 'object') return imgUrl(v.url);
+  }
   return '';
 }
 
@@ -449,10 +464,11 @@ async function buildHome() {
 
   for (const cat of catalogs) {
     try {
+      // 静态插件一次返回全量，这里只取首页 PAGE_SIZE 条，其余由"加载更多"按需展开
       const metas = await state.client.catalog(cat.type, cat.id);
-      sections.push({ cat, metas });
+      sections.push({ cat, metas, shown: Math.min(PAGE_SIZE, metas.length) });
     } catch (err) {
-      sections.push({ cat, metas: [], error: err.message });
+      sections.push({ cat, metas: [], shown: 0, error: err.message });
     }
   }
   state.sections = sections;
@@ -479,16 +495,30 @@ function renderHome() {
     heroBtn.addEventListener('click', () => openDetail(heroItem.type, heroItem.id));
   }
 
-  // 目录区块
-  el.catalogSections.innerHTML = sections.map((s) => `
-    <section class="row">
-      <h2 class="row-title">${escapeHtml(s.cat.name || s.cat.id)}</h2>
+  // 目录区块：每类先显示 PAGE_SIZE 条
+  el.catalogSections.innerHTML = sections.map((s, i) => `
+    <section class="row" data-sec="${i}">
+      <div class="row-head">
+        <h2 class="row-title">${escapeHtml(s.cat.name || s.cat.id)}</h2>
+        <span class="row-count">${s.metas.length} 部</span>
+      </div>
       ${s.error
         ? `<div class="row-error">加载失败：${escapeHtml(s.error)}</div>`
-        : `<div class="grid">${s.metas.map(metaCard).join('')}</div>`}
+        : `<div class="grid">${s.metas.slice(0, s.shown).map(metaCard).join('')}</div>
+           ${s.shown < s.metas.length
+             ? `<button class="btn ghost load-more" data-more="${i}">加载更多（还有 ${s.metas.length - s.shown} 部）</button>`
+             : ''}`}
     </section>`).join('');
 
   bindMetaCards(el.catalogSections);
+  el.catalogSections.querySelectorAll('[data-more]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const i = parseInt(btn.dataset.more, 10);
+      const sec = state.sections[i];
+      sec.shown = Math.min(sec.shown + PAGE_SIZE, sec.metas.length);
+      renderHome();
+    });
+  });
 
   // 继续观看
   const prog = Object.entries(store.progress.getAll())
@@ -503,7 +533,7 @@ function renderHome() {
       <div class="grid">${prog.map(([key, v]) => `
         <article class="card resume" data-type="${escapeHtml(v.type)}" data-id="${escapeHtml(v.id)}">
           <div class="poster-wrap">
-            <img src="${escapeHtml(v.poster || '')}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">
+            <img src="${escapeHtml(imgUrl(v.poster))}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">
             <div class="progress-bar"><i style="width:${Math.min(100, (v.currentTime / v.duration) * 100)}%"></i></div>
           </div>
           <div class="card-body">
@@ -525,7 +555,7 @@ function renderHome() {
       <div class="grid">${favs.map((f) => `
         <article class="card" data-type="${escapeHtml(f.type)}" data-id="${escapeHtml(f.id)}">
           <div class="poster-wrap">
-            <img src="${escapeHtml(f.poster || '')}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">
+            <img src="${escapeHtml(imgUrl(f.poster))}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">
             <button class="fav-btn active" data-fav="1" title="取消收藏">★</button>
           </div>
           <div class="card-body"><h3>${escapeHtml(f.name || '')}</h3></div>
@@ -575,6 +605,7 @@ function bindMetaCards(root) {
 /* ==================== 搜索 ==================== */
 
 async function renderSearch(keyword) {
+  state.searchShown = PAGE_SIZE;
   el.searchResults.innerHTML = '<div class="loading-inline">搜索中…</div>';
   const catalogs = (state.manifest.catalogs || []).filter((c) => {
     const extras = c.extra || [];
@@ -585,11 +616,20 @@ async function renderSearch(keyword) {
 
   const results = [];
   let degraded = false;
+  const seen = new Set();
+  const push = (metas) => {
+    for (const m of metas || []) {
+      if (!m || seen.has(m.id)) continue;
+      seen.add(m.id);
+      results.push(m);
+    }
+  };
+
   for (const cat of targets) {
     try {
       const r = await state.client.search(cat.type, cat.id, keyword);
       if (r.degraded) degraded = true;
-      results.push(...r.metas);
+      push(r.metas);
     } catch { /* 忽略单个目录失败 */ }
   }
 
@@ -599,22 +639,48 @@ async function renderSearch(keyword) {
       try {
         const all = await state.client.catalog(cat.type, cat.id);
         const kw = keyword.toLowerCase();
-        results.push(...all.filter((m) => (m.name || '').toLowerCase().includes(kw)));
+        push(all.filter((m) => (m.name || '').toLowerCase().includes(kw)));
       } catch { /* ignore */ }
     }
     degraded = true;
   }
 
-  el.searchResults.innerHTML = `
-    <div class="search-head">
-      <h2>搜索 “${escapeHtml(keyword)}”</h2>
-      <span class="count">${results.length} 个结果</span>
-      ${degraded ? '<span class="tag-hint">（插件不支持服务端搜索，已在本地过滤）</span>' : ''}
-    </div>
-    ${results.length
-      ? `<div class="grid">${results.map(metaCard).join('')}</div>`
-      : '<div class="empty-state"><h2>没有找到相关内容</h2><p>换个关键词试试。</p></div>'}`;
-  bindMetaCards(el.searchResults);
+  // 排序：完全匹配的排前面，其次按年份倒序
+  const kwLower = String(keyword || '').toLowerCase();
+  results.sort((a, b) => {
+    const ea = String(a.name || '').toLowerCase().includes(kwLower) ? 0 : 1;
+    const eb = String(b.name || '').toLowerCase().includes(kwLower) ? 0 : 1;
+    if (ea !== eb) return ea - eb;
+    const ya = parseInt(String(a.releaseInfo || '0').match(/\d{4}/)?.[0] || 0, 10);
+    const yb = parseInt(String(b.releaseInfo || '0').match(/\d{4}/)?.[0] || 0, 10);
+    return yb - ya;
+  });
+
+  // 搜索结果同样每页 20 条
+  const paint = () => {
+    const shown = Math.min(state.searchShown || PAGE_SIZE, results.length);
+    el.searchResults.innerHTML = `
+      <div class="search-head">
+        <h2>搜索 “${escapeHtml(keyword)}”</h2>
+        <span class="count">${results.length} 个结果</span>
+        ${degraded ? '<span class="tag-hint">（本地索引匹配）</span>' : ''}
+      </div>
+      ${results.length
+        ? `<div class="grid">${results.slice(0, shown).map(metaCard).join('')}</div>
+           ${results.length > shown
+             ? `<button class="btn ghost load-more" data-more-search>加载更多（还有 ${results.length - shown} 个）</button>`
+             : ''}`
+        : '<div class="empty-state"><h2>没有找到相关内容</h2><p>换个关键词试试。</p></div>'}`;
+    bindMetaCards(el.searchResults);
+    const btn = el.searchResults.querySelector('[data-more-search]');
+    if (btn) {
+      btn.addEventListener('click', () => {
+        state.searchShown = (state.searchShown || PAGE_SIZE) + PAGE_SIZE;
+        paint();
+      });
+    }
+  };
+  paint();
 }
 
 /* ==================== 详情页 ==================== */
@@ -631,7 +697,7 @@ async function renderDetail(type, id) {
     state.currentMeta = meta;
     store.recent.push({ id: meta.id, type: meta.type || type, name: meta.name, poster: posterOf(meta) });
 
-    const bg = meta.background || meta.poster || '';
+    const bg = imgUrl(meta.background) || imgUrl(meta.poster) || '';
     const prog = store.progress.get(type, id);
     const isFav = store.favorites.has(type, id);
 
