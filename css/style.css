@@ -17,7 +17,7 @@
   --ok: #35d07f;
   --radius: 12px;
   --header-h: 62px;
-  --tabbar-h: 64px;
+  --tabbar-h: 70px;
   /* 左侧竖栏宽度：窄档（手机横屏 / 小平板）更窄，≥1024px 再放宽 */
   --side-w: 64px;
   --side-item-h: 52px;
@@ -113,31 +113,70 @@ a:hover { text-decoration: underline; }
 /* 详情页隐藏头部（沉浸式，返回用详情内的悬浮按钮） */
 body.hide-header #header { display: none; }
 
-/* ============ 底部 Tab 栏（iOS 玻璃样式） ============ */
+/* ============ 底部 Tab 栏（胶囊 + 毛玻璃凸透） ============ */
+/* 结构：悬浮胶囊玻璃条 + 每个 tab 一个「凸透镜」按钮，
+   透镜感来自 径向高光 + 顶部内高光 + 底部内阴影 + 外投影 */
 
 .tabbar {
-  position: fixed; left: 0; right: 0; bottom: 0; z-index: 160;
-  height: calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px));
-  padding-bottom: env(safe-area-inset-bottom, 0px);
-  display: flex; align-items: stretch;
+  position: fixed;
+  left: 12px; right: 12px;
+  bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+  z-index: 160;
+  height: 60px;
+  padding: 6px;
+  display: flex; align-items: center; gap: 4px;
+  border-radius: 999px;
   background: var(--glass-bg);
-  -webkit-backdrop-filter: blur(22px) saturate(180%);
-  backdrop-filter: blur(22px) saturate(180%);
-  border-top: 1px solid var(--glass-brd);
-  box-shadow: 0 -6px 28px rgba(0, 0, 0, .38);
+  -webkit-backdrop-filter: blur(26px) saturate(190%);
+  backdrop-filter: blur(26px) saturate(190%);
+  border: 1px solid var(--glass-brd);
+  box-shadow:
+    0 12px 34px rgba(0, 0, 0, .5),
+    0 2px 8px rgba(0, 0, 0, .32),
+    inset 0 1px 0 rgba(255, 255, 255, .16),
+    inset 0 -10px 20px rgba(0, 0, 0, .22);
+}
+/* 玻璃上缘的镜面反射高光 */
+.tabbar::before {
+  content: '';
+  position: absolute; left: 14%; right: 14%; top: 1px; height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .55), transparent);
+  pointer-events: none;
 }
 
 .tab-item {
-  flex: 1; min-width: 0;
-  display: flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: 3px;
-  background: transparent; color: var(--text-faint);
-  border: none; cursor: pointer;
+  position: relative;
+  flex: 1; min-width: 0; height: 48px;
+  display: grid; place-items: center;
+  border-radius: 999px;
+  color: var(--text-faint);
+  background: radial-gradient(130% 100% at 50% 0%,
+    rgba(255, 255, 255, .14), rgba(255, 255, 255, .02) 60%, rgba(255, 255, 255, .01) 100%);
+  border: 1px solid rgba(255, 255, 255, .07);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .16),
+    inset 0 -5px 10px rgba(0, 0, 0, .16),
+    0 2px 6px rgba(0, 0, 0, .26);
+  cursor: pointer;
   -webkit-tap-highlight-color: transparent;
-  transition: color .16s, background .16s;
+  transition: color .18s, background .22s, box-shadow .22s, transform .22s;
 }
 .tab-item:hover { color: var(--text); }
-.tab-item.active { color: var(--accent); }
+.tab-item:active:not(.active) { transform: scale(.94); }
+.tab-item.active {
+  color: #fff;
+  background:
+    radial-gradient(130% 100% at 50% 0%, rgba(255, 255, 255, .45), rgba(255, 255, 255, .08) 55%, rgba(255, 255, 255, 0) 100%),
+    linear-gradient(180deg, #6ea2ff 0%, var(--accent) 58%, #3a72e6 100%);
+  border-color: rgba(255, 255, 255, .22);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .55),
+    inset 0 -6px 12px rgba(0, 0, 0, .22),
+    0 8px 18px rgba(79, 140, 255, .42),
+    0 2px 6px rgba(0, 0, 0, .3);
+  /* 选中项向上凸出，隔着玻璃「顶」出来 */
+  transform: translateY(-5px);
+}
 .tab-item .tab-label { font-size: 13px; font-weight: 600; letter-spacing: .3px; }
 
 /* ============ 通用页面（tab 切换的真实页面） ============ */
@@ -761,9 +800,13 @@ body.no-scroll { overflow: hidden; }
   #player { padding: 12px; }
   .episodes { padding: 22px 12px; }
   .detail-back { top: 12px; left: 12px; }
-  /* 窄屏放不下竖版海报，只留模糊底图 */
-  .hero-art { display: none; }
-  .hero-portrait .hero-content { max-width: 100%; }
+  /* 窄屏也保留封面海报：缩小后放右侧，文字区收窄，避免重叠 */
+  .hero-art {
+    display: block;
+    height: 62%; max-width: 30%;
+    right: 3%; border-radius: 10px;
+  }
+  .hero-portrait .hero-content { max-width: 62%; }
   .carousel h1 { font-size: 26px; }
   .carousel-nav { display: none; }
 }
@@ -772,21 +815,32 @@ body.no-scroll { overflow: hidden; }
 /* 640px 起就切左侧竖栏：手机横屏（667~932px）、小平板竖屏都能触发，
    不再需要 1024px 这么高的门槛 */
 @media (min-width: 640px) {
-  /* tab 栏变左侧固定竖栏 */
+  /* tab 栏变左侧固定竖栏（同样保留胶囊 + 凸透镜质感） */
   .tabbar {
     left: 0; right: auto; top: 0; bottom: 0;
     width: var(--side-w); height: auto;
-    padding: 14px 0; padding-bottom: 14px;
-    flex-direction: column; justify-content: flex-start; gap: 6px;
-    border-top: none; border-right: 1px solid var(--glass-brd);
-    box-shadow: 6px 0 28px rgba(0,0,0,.34);
+    padding: 12px 9px;
+    flex-direction: column; justify-content: center; gap: 10px;
+    border-radius: 0 26px 26px 0;
+    border-top: none; border-left: none; border-right: 1px solid var(--glass-brd);
+    box-shadow:
+      8px 0 30px rgba(0, 0, 0, .42),
+      inset -1px 0 0 rgba(255, 255, 255, .12),
+      inset 1px 0 0 rgba(255, 255, 255, .07);
+  }
+  /* 侧栏的镜面高光改成竖向 */
+  .tabbar::before {
+    left: auto; right: 2px; top: 12%; bottom: 12%;
+    width: 1px; height: auto;
+    background: linear-gradient(180deg, transparent, rgba(255, 255, 255, .45), transparent);
   }
   .tab-item {
     flex: none; width: 100%; height: var(--side-item-h);
-    border-radius: 12px; gap: 4px;
+    border-radius: 20px;
   }
-  .tab-item:hover { background: rgba(255,255,255,.05); }
-  .tab-item.active { background: rgba(79,140,255,.12); }
+  .tab-item:hover { color: var(--text); }
+  /* 侧栏里选中项朝内容方向凸出，而不是向上 */
+  .tab-item.active { transform: translateX(3px) scale(1.03); }
   .tab-item .tab-label { font-size: 11.5px; }
 
   /* 主内容、头部给左侧栏让位 */
@@ -821,13 +875,13 @@ body.no-scroll { overflow: hidden; }
 /* ≥1024px：侧栏用完整尺寸 */
 @media (min-width: 1024px) {
   :root { --side-w: 84px; --side-item-h: 66px; }
-  .tab-item { border-radius: 14px; gap: 5px; }
+  .tab-item { border-radius: 22px; }
   .tab-item .tab-label { font-size: 12px; }
 }
 
 /* 手机横屏：高度很矮，侧栏再压缩一档，保证 4 个 tab 竖排也放得下 */
 @media (min-width: 640px) and (max-height: 460px) {
-  .tabbar { padding: 8px 0; gap: 2px; }
-  .tab-item { height: 44px; gap: 2px; }
+  .tabbar { padding: 8px 7px; gap: 4px; }
+  .tab-item { height: 44px; border-radius: 18px; }
   .tab-item .tab-label { font-size: 11px; }
 }

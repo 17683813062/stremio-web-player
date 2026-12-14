@@ -100,10 +100,11 @@ async function main() {
   await setViewport(390, 844);
   await send('Page.navigate', { url: `${BASE}/` });
   await sleep(1500);
+  const PLUGIN_URL = process.env.PLUGIN_URL || 'https://17683813062.github.io/movie-hub/demo/manifest.json';
   await evalJs(`(() => {
-    const url = 'https://17683813062.github.io/movie-hub/demo/manifest.json';
-    localStorage.setItem('swp.addons', JSON.stringify([{ id: 'org.example.staticmovie', url, name: '静态影视示例', version: '1.0.0', addedAt: Date.now() }]));
-    localStorage.setItem('swp.activeAddon', JSON.stringify('org.example.staticmovie'));
+    const url = ${JSON.stringify(PLUGIN_URL)};
+    localStorage.setItem('swp.addons', JSON.stringify([{ id: url, url, name: '测试插件', version: '1.0.0', addedAt: Date.now() }]));
+    localStorage.setItem('swp.activeAddon', JSON.stringify(url));
     localStorage.setItem('swp.addonUrl', JSON.stringify(url));
   })()`);
   await send('Page.reload');
@@ -123,10 +124,18 @@ async function main() {
       const cs = getComputedStyle(tb);
       const r = tb.getBoundingClientRect();
       const app = document.getElementById('app');
+      const item = document.querySelector('.tab-item');
+      const ics = getComputedStyle(item);
       return {
         dir: cs.flexDirection,
         railW: Math.round(r.width),
         railH: Math.round(r.height),
+        radius: Math.max(parseFloat(cs.borderTopLeftRadius), parseFloat(cs.borderTopRightRadius),
+                          parseFloat(cs.borderBottomLeftRadius), parseFloat(cs.borderBottomRightRadius)),
+        bottomGap: Math.round(window.innerHeight - r.bottom),
+        blur: (cs.backdropFilter || cs.webkitBackdropFilter || ''),
+        itemRadius: Math.max(parseFloat(ics.borderTopLeftRadius), parseFloat(ics.borderTopRightRadius)),
+
         appML: getComputedStyle(app).marginLeft,
         overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
       };
@@ -134,9 +143,16 @@ async function main() {
     const wantSide = w >= 640;
     const ok = wantSide
       ? (info.dir === 'column' && info.railW === (w >= 1024 ? 84 : 64) && info.appML === `${w >= 1024 ? 84 : 64}px`)
-      : (info.dir === 'row' && info.railH === 64 && info.appML === '0px');
+      : (info.dir === 'row' && info.railH === 60 && info.appML === '0px');
     check(`${name} ${w}x${h} → ${wantSide ? '左侧竖栏' : '底部横栏'}`, ok, JSON.stringify(info));
     check(`${name} 无横向溢出`, !info.overflow);
+    // 胶囊 + 毛玻璃：圆角要大、带 backdrop blur
+    check(`${name} Tab 栏为胶囊圆角`, info.radius >= 20, `radius=${info.radius}`);
+    check(`${name} Tab 栏带毛玻璃模糊`, /blur/.test(info.blur), info.blur);
+    check(`${name} Tab 项为胶囊/透镜圆角`, info.itemRadius >= 18, `radius=${info.itemRadius}`);
+    if (!wantSide) {
+      check(`${name} Tab 栏悬浮在底部（不贴边）`, info.bottomGap >= 8, `间距=${info.bottomGap}px`);
+    }
     await shot(`home-${w}x${h}`);
   }
 
@@ -174,6 +190,42 @@ async function main() {
   const t2 = await evalJs(`document.getElementById('carouselTrack').style.transform`);
   check('5 秒后自动轮播', t1 !== t2, `${t1} → ${t2}`);
 
+  console.log('\n=== 2.5 手机端轮播封面 + 凸透选中态 ===');
+  await setViewport(390, 844);
+  await sleep(1200);
+  const mob = await evalJs(`(() => {
+    const art = document.querySelector('.hero-art');
+    const bg = document.querySelector('.hero-bg');
+    const slide = document.querySelector('.carousel-slide .hero');
+    const active = document.querySelector('.tab-item.active');
+    const act = active ? getComputedStyle(active) : null;
+    const artCS = art ? getComputedStyle(art) : null;
+    const slideRect = slide ? slide.getBoundingClientRect() : null;
+    const artRect = art ? art.getBoundingClientRect() : null;
+    return {
+      artExists: !!art,
+      artDisplay: artCS ? artCS.display : '',
+      artW: artRect ? Math.round(artRect.width) : 0,
+      artH: artRect ? Math.round(artRect.height) : 0,
+      artOpacity: artCS ? parseFloat(artCS.opacity) : 0,
+      artLoaded: art ? art.classList.contains('loaded') : false,
+      bgExists: !!bg,
+      slideW: slideRect ? Math.round(slideRect.width) : 0,
+      activeTransform: act ? act.transform : '',
+      activeShadow: act ? act.boxShadow : '',
+      activeBg: act ? act.backgroundImage : '',
+    };
+  })()`);
+  check('手机端轮播存在竖版封面元素', mob.artExists);
+  check('手机端封面未被隐藏', mob.artDisplay !== 'none' && mob.artDisplay !== 'hidden', `display=${mob.artDisplay}`);
+  check('手机端封面有实际尺寸', mob.artW > 40 && mob.artH > 40, `${mob.artW}x${mob.artH}`);
+  check('手机端封面已加载并可见', mob.artLoaded && mob.artOpacity > 0.9, `opacity=${mob.artOpacity}`);
+  check('手机端封面在轮播内且宽度合理', mob.artW < mob.slideW * 0.45, `art=${mob.artW} slide=${mob.slideW}`);
+  check('选中 tab 有凸起变换', /matrix/.test(mob.activeTransform), mob.activeTransform);
+  check('选中 tab 有立体投影', mob.activeShadow && mob.activeShadow !== 'none');
+  check('选中 tab 使用强调色渐变', /gradient/.test(mob.activeBg));
+  await shot('home-mobile-carousel');
+
   console.log('\n=== 3. 封面懒加载 ===');
   const lazy = await evalJs(`(() => {
     const imgs = [...document.querySelectorAll('.card img.poster-img')];
@@ -182,6 +234,8 @@ async function main() {
       lazy: imgs.filter(i => i.getAttribute('loading') === 'lazy').length,
       decoding: imgs.filter(i => i.getAttribute('decoding') === 'async').length,
       loaded: imgs.filter(i => i.classList.contains('loaded')).length,
+      pending: imgs.filter(i => !i.classList.contains('loaded')).length,
+      mismatch: imgs.filter(i => i.classList.contains('loaded') && i.parentNode.classList.contains('sk')).length,
       skLeft: document.querySelectorAll('.poster-wrap.sk').length,
     };
   })()`);
@@ -189,7 +243,8 @@ async function main() {
   check('全部标记 loading=lazy', lazy.lazy === lazy.total, `${lazy.lazy}/${lazy.total}`);
   check('全部标记 decoding=async', lazy.decoding === lazy.total, `${lazy.decoding}/${lazy.total}`);
   check('图片加载完成后淡入', lazy.loaded > 0, `loaded=${lazy.loaded}`);
-  check('加载完的卡片已移除骨架占位', lazy.skLeft === 0, `剩余=${lazy.skLeft}`);
+  check('已加载的图片移除了骨架占位', lazy.mismatch === 0, `错配=${lazy.mismatch}`);
+  check('未进入视口的图片保持骨架占位（懒加载生效）', lazy.pending > 0, `待加载=${lazy.pending}`);
 
   console.log('\n=== 4. 骨架屏 / 加载图标 ===');
   const skel = await evalJs(`(() => {
@@ -276,7 +331,12 @@ async function main() {
     offline: false, latency: 0,
     downloadThroughput: -1, uploadThroughput: -1,
   });
-  await sleep(5000);
+  // 等所有目录加载完（真实插件目录多，可能要十几秒）
+  for (let i = 0; i < 50; i++) {
+    const h = await evalJs(`document.getElementById('homeSpinner').hidden`);
+    if (h) break;
+    await sleep(500);
+  }
   const done = await evalJs(`(() => ({
     spinnerHidden: document.getElementById('homeSpinner').hidden,
     skLines: document.querySelectorAll('#catalogSections .sk-line').length,

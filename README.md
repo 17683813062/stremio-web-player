@@ -73,9 +73,9 @@
 | 搜索 | 优先服务端搜索，静态插件自动降级为本地过滤 |
 | 配置 | 自动渲染 manifest 声明的 `config` 项 |
 | 换插件 | 「插件」页点条目即可切换任意插件 |
-| **Tab 栏** | iOS 玻璃拟态导航栏：首页 / 搜索 / 插件 / 设置，四个都是独立页面（hash 路由），无图标 |
+| **Tab 栏** | 悬浮**胶囊形**毛玻璃条：首页 / 搜索 / 插件 / 设置，四个都是独立页面（hash 路由），无图标；每个 tab 是**凸透镜**按钮（径向高光 + 顶/底内阴影 + 外投影），选中项用强调色并向上凸起 |
 | **插件弹窗添加** | 「添加插件」弹窗 + 多行文本框，一行一个地址，支持批量添加 |
-| **顶部轮播图** | 首页顶部多图轮播：自动播放、左右按钮、指示点、触摸滑动；只有竖版封面时自动降级为「模糊底图 + 竖版海报」 |
+| **顶部轮播图** | 首页顶部多图轮播：自动播放、左右按钮、指示点、触摸滑动；只有竖版封面时自动降级为「模糊底图 + 竖版海报」，**手机端同样显示竖版封面**（缩小后靠右，文字区收窄） |
 | **骨架屏** | 首页加载目录时显示骨架卡片 + 旋转加载图标，骨架动效为**透明度呼吸**（不做背景位移） |
 | **封面懒加载** | 列表封面 `loading="lazy" + decoding="async"`，到位后淡入，未到位时是骨架占位 |
 | **滚动归位** | 进入详情 / 播放页自动回到顶部（hash 路由不会自动滚动） |
@@ -88,12 +88,18 @@
 **不靠 JS 监听 resize**，全部交给 CSS 媒体查询，浏览器原生实时响应：
 
 ```css
-/* 默认：底部横向玻璃 tab 栏 */
-.tabbar { position: fixed; left: 0; right: 0; bottom: 0; height: var(--tabbar-h); }
+/* 默认：底部悬浮的胶囊形玻璃条（左右留 12px，离底 10px） */
+.tabbar {
+  position: fixed; left: 12px; right: 12px;
+  bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+  height: 60px; padding: 6px;
+  border-radius: 999px;
+  backdrop-filter: blur(26px) saturate(190%);
+}
 
 /* ≥640px：变成左侧竖排栏，主内容整体右移让位（手机横屏 667~932px 也能触发） */
 @media (min-width: 640px) {
-  .tabbar { left: 0; right: auto; top: 0; bottom: 0; width: var(--side-w); flex-direction: column; }
+  .tabbar { left: 0; right: auto; top: 0; bottom: 0; width: var(--side-w); flex-direction: column; border-radius: 0 26px 26px 0; }
   #header, #app { margin-left: var(--side-w); }
 }
 
@@ -103,7 +109,28 @@
 
 矮视口（手机横屏，高度 ≤460px）还会再压缩一档：横幅 240px、隐藏简介、tab 高 44px。
 
-`tools/pages-check.js` 会用无头 Chrome 在多个宽度下逐页截图验证：
+### Tab 栏的「凸透」是怎么做的
+
+每个 tab 按钮本身是一个玻璃透镜，靠三层阴影叠出立体感：
+
+```css
+.tab-item {
+  border-radius: 999px;
+  background: radial-gradient(130% 100% at 50% 0%, rgba(255,255,255,.14), rgba(255,255,255,.02) 60%);
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.16),   /* 顶部高光：球面反光 */
+    inset 0 -5px 10px rgba(0,0,0,.16),    /* 底部内阴影：球面收边 */
+    0 2px 6px rgba(0,0,0,.26);            /* 外投影：离开玻璃的厚度 */
+}
+/* 选中项：强调色 + 向上凸起，像从玻璃里顶出来 */
+.tab-item.active {
+  background: radial-gradient(...rgba(255,255,255,.45)...), linear-gradient(180deg, #6ea2ff, var(--accent));
+  transform: translateY(-5px);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.55), 0 8px 18px rgba(79,140,255,.42);
+}
+```
+
+`tools/home-check.js` 会用无头 Chrome 在多个宽度下逐页截图验证：
 改视口宽度（不刷新页面）后布局能立即在「底部横排 ↔ 左侧竖排」之间切换。
 
 ## 三、本地运行
