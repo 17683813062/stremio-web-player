@@ -100,10 +100,11 @@ async function main() {
   await setViewport(390, 844);
   await send('Page.navigate', { url: `${BASE}/` });
   await sleep(1500);
+  const PLUGIN_URL = process.env.PLUGIN_URL || 'https://17683813062.github.io/movie-hub/demo/manifest.json';
   await evalJs(`(() => {
-    const url = 'https://17683813062.github.io/movie-hub/demo/manifest.json';
-    localStorage.setItem('swp.addons', JSON.stringify([{ id: 'org.example.staticmovie', url, name: '静态影视示例', version: '1.0.0', addedAt: Date.now() }]));
-    localStorage.setItem('swp.activeAddon', JSON.stringify('org.example.staticmovie'));
+    const url = ${JSON.stringify(PLUGIN_URL)};
+    localStorage.setItem('swp.addons', JSON.stringify([{ id: url, url, name: '测试插件', version: '1.0.0', addedAt: Date.now() }]));
+    localStorage.setItem('swp.activeAddon', JSON.stringify(url));
     localStorage.setItem('swp.addonUrl', JSON.stringify(url));
   })()`);
   await send('Page.reload');
@@ -182,6 +183,8 @@ async function main() {
       lazy: imgs.filter(i => i.getAttribute('loading') === 'lazy').length,
       decoding: imgs.filter(i => i.getAttribute('decoding') === 'async').length,
       loaded: imgs.filter(i => i.classList.contains('loaded')).length,
+      pending: imgs.filter(i => !i.classList.contains('loaded')).length,
+      mismatch: imgs.filter(i => i.classList.contains('loaded') && i.parentNode.classList.contains('sk')).length,
       skLeft: document.querySelectorAll('.poster-wrap.sk').length,
     };
   })()`);
@@ -189,7 +192,8 @@ async function main() {
   check('全部标记 loading=lazy', lazy.lazy === lazy.total, `${lazy.lazy}/${lazy.total}`);
   check('全部标记 decoding=async', lazy.decoding === lazy.total, `${lazy.decoding}/${lazy.total}`);
   check('图片加载完成后淡入', lazy.loaded > 0, `loaded=${lazy.loaded}`);
-  check('加载完的卡片已移除骨架占位', lazy.skLeft === 0, `剩余=${lazy.skLeft}`);
+  check('已加载的图片移除了骨架占位', lazy.mismatch === 0, `错配=${lazy.mismatch}`);
+  check('未进入视口的图片保持骨架占位（懒加载生效）', lazy.pending > 0, `待加载=${lazy.pending}`);
 
   console.log('\n=== 4. 骨架屏 / 加载图标 ===');
   const skel = await evalJs(`(() => {
@@ -276,7 +280,12 @@ async function main() {
     offline: false, latency: 0,
     downloadThroughput: -1, uploadThroughput: -1,
   });
-  await sleep(5000);
+  // 等所有目录加载完（真实插件目录多，可能要十几秒）
+  for (let i = 0; i < 50; i++) {
+    const h = await evalJs(`document.getElementById('homeSpinner').hidden`);
+    if (h) break;
+    await sleep(500);
+  }
   const done = await evalJs(`(() => ({
     spinnerHidden: document.getElementById('homeSpinner').hidden,
     skLines: document.querySelectorAll('#catalogSections .sk-line').length,
