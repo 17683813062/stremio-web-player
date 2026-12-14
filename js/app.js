@@ -12,7 +12,8 @@ import * as store from './store.js';
 
 const PAGE_SIZE = 20;
 
-const DEFAULT_ADDON = 'https://17683813062.github.io/stremio-addon/manifest.json';
+/** 旧版本内置的静态示例插件：不再默认加载，历史数据也会在启动时清掉 */
+const LEGACY_DEMO_ADDON = /17683813062\.github\.io\/stremio-addon(\/|$)/i;
 
 const state = {
   client: null,
@@ -93,11 +94,22 @@ async function boot() {
   store.migrateLegacyAddon();
   state.addonList = store.addons.getAll();
 
+  // 不再内置示例插件；老用户本地残留的示例插件也清掉
+  state.addonList.filter((a) => LEGACY_DEMO_ADDON.test(a.url))
+    .forEach((a) => { state.addonList = store.addons.remove(a.id); });
+  if (LEGACY_DEMO_ADDON.test(store.addonUrl.get())) store.addonUrl.set('');
+
   const activeId = store.activeAddon.get();
   const active = state.addonList.find((a) => a.id === activeId);
-  const url = active?.url || store.addonUrl.get() || DEFAULT_ADDON;
+  const url = active?.url || state.addonList[0]?.url || store.addonUrl.get();
 
-  await connect(url, { addonId: active?.id || '' });
+  if (url) {
+    await connect(url, { addonId: active?.id || '' });
+  } else {
+    state.sections = [];
+    el.addonStatus.textContent = '未添加插件';
+    renderNoAddon();
+  }
 
   window.addEventListener('hashchange', route);
   route();
@@ -105,103 +117,57 @@ async function boot() {
   // 切换到其他标签页时暂停播放，避免后台继续出声
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && state.player && state.view === 'player') {
+      saveProgress(true);
       state.player.pause();
     }
   });
+  window.addEventListener('pagehide', () => saveProgress(true));
 }
 
 function cacheDom() {
   const ids = [
-    'app', 'header', 'searchInput', 'addonUrlInput', 'loading',
+    'app', 'header', 'searchInput', 'searchForm', 'loading',
     'home', 'detail', 'player', 'toast', 'heroSection', 'catalogSections',
     'searchResults', 'detailContent', 'video', 'iframeHost', 'playerTitle',
     'playerMeta', 'streamList', 'subtitleList', 'episodeList', 'backBtn',
     'playerBody', 'playBtn', 'progressBar', 'timeLabel', 'qualityBadge',
-    'settingsPanel', 'configForm', 'addonStatus', 'resumeBanner', 'favRow',
-    'settingsOverlay', 'settingsCloseBtn', 'addonList', 'addonAddBtn',
-    'addonSwitcher', 'addonSwitchBtn', 'addonSwitchMenu', 'configScopeName',
-    'clearDataBtn',
+    'configForm', 'addonStatus', 'resumeBanner', 'favRow',
+    'addonList', 'addonAddBtn', 'configScopeName', 'clearDataBtn',
     'tabHome', 'tabSearch', 'tabPlugins', 'tabSettings',
-    'searchSheet', 'searchSheetClose', 'searchOverlay',
+    'searchPage', 'pluginsPage', 'settingsPage',
+    'addonModal', 'addonUrls', 'addonModalClose', 'addonModalCancel', 'addonModalSubmit',
   ];
   ids.forEach((id) => { el[id] = document.getElementById(id); });
 }
 
 function bindEvents() {
-  el.searchInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      const q = e.target.value.trim();
-      state.searchQuery = q;
-      closeSearchSheet();
-      if (q) {
-        setHash({ view: 'search', q });
-      } else {
-        setHash({ view: 'home' });
-      }
-    }
+  /* ---------- 搜索页 ---------- */
+  el.searchForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const q = el.searchInput.value.trim();
+    state.searchQuery = q;
+    if (q) setHash({ view: 'search', q });
+    else setHash({ view: 'home' });
   });
 
-  /* ---------- 底部 tab 栏 ---------- */
-  el.tabHome.addEventListener('click', () => {
-    closeSearchSheet();
-    setHash({ view: 'home' });
+  /* ---------- 底部 tab 栏：切到真正的页面 ---------- */
+  el.tabHome.addEventListener('click', () => setHash({ view: 'home' }));
+  el.tabSearch.addEventListener('click', () => setHash({ view: 'search', q: state.searchQuery || '' }));
+  el.tabPlugins.addEventListener('click', () => setHash({ view: 'plugins' }));
+  el.tabSettings.addEventListener('click', () => setHash({ view: 'settings' }));
+
+  /* ---------- 添加插件弹窗 ---------- */
+  el.addonAddBtn.addEventListener('click', openAddonModal);
+  el.addonModalClose.addEventListener('click', closeAddonModal);
+  el.addonModalCancel.addEventListener('click', closeAddonModal);
+  el.addonModal.addEventListener('click', (e) => {
+    if (e.target === el.addonModal) closeAddonModal();
   });
+  el.addonModalSubmit.addEventListener('click', addAddonsFromModal);
 
-  el.tabSearch.addEventListener('click', () => {
-    closeSwitcher();
-    openSearchSheet();
-  });
-
-  el.tabPlugins.addEventListener('click', (e) => {
-    e.stopPropagation();
-    closeSearchSheet();
-    toggleSwitcher();
-  });
-
-  el.tabSettings.addEventListener('click', () => {
-    closeSearchSheet();
-    closeSwitcher();
-    toggleSettings();
-  });
-
-  // 设置面板：开关
-  el.settingsCloseBtn.addEventListener('click', () => closeSettings());
-  el.settingsOverlay.addEventListener('click', () => closeSettings());
-
-  // 搜索面板：关闭
-  el.searchSheetClose.addEventListener('click', () => closeSearchSheet());
-  el.searchOverlay.addEventListener('click', () => closeSearchSheet());
-
-  // ESC 关闭设置面板 / 搜索面板 / 切换器
+  // ESC 只负责关闭弹窗；tab 页面由路由控制
   document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape') return;
-    if (el.settingsPanel.classList.contains('open')) {
-      closeSettings();
-      return;
-    }
-    if (el.searchSheet.classList.contains('open')) {
-      closeSearchSheet();
-      return;
-    }
-    if (el.addonSwitcher.classList.contains('open')) {
-      closeSwitcher();
-    }
-  });
-
-  // 插件快速切换器
-  el.addonSwitchBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    toggleSwitcher();
-  });
-  // 点击页面其他地方关闭切换器
-  document.addEventListener('click', (e) => {
-    if (!el.addonSwitcher.contains(e.target)) closeSwitcher();
-  });
-
-  // 添加插件
-  el.addonAddBtn.addEventListener('click', () => addAddonFromInput());
-  el.addonUrlInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') addAddonFromInput();
+    if (e.key === 'Escape' && isAddonModalOpen()) closeAddonModal();
   });
 
   el.backBtn.addEventListener('click', () => {
@@ -220,43 +186,56 @@ function bindEvents() {
   });
 }
 
-/* ==================== 搜索面板 ==================== */
+/* ==================== 添加插件弹窗（多行表单） ==================== */
 
-function openSearchSheet() {
-  el.searchSheet.classList.add('open');
-  el.searchOverlay.classList.add('show');
-  // 保留已有关键词，聚焦输入框方便直接改
-  setTimeout(() => { try { el.searchInput.focus(); } catch (_) {} }, 60);
+function isAddonModalOpen() {
+  return el.addonModal.classList.contains('open');
 }
 
-function closeSearchSheet() {
-  el.searchSheet.classList.remove('open');
-  el.searchOverlay.classList.remove('show');
-}
-
-/* ==================== 设置面板 ==================== */
-
-function toggleSettings() {
-  const isOpen = el.settingsPanel.classList.contains('open');
-  if (isOpen) {
-    closeSettings();
-  } else {
-    openSettings();
-  }
-}
-
-function openSettings() {
-  el.settingsPanel.classList.add('open');
-  el.settingsOverlay.classList.add('show');
+function openAddonModal() {
+  el.addonModal.classList.add('open');
   document.body.classList.add('no-scroll');
-  renderAddonList();
-  renderConfigForm();
+  setTimeout(() => { try { el.addonUrls.focus(); } catch (_) {} }, 60);
 }
 
-function closeSettings() {
-  el.settingsPanel.classList.remove('open');
-  el.settingsOverlay.classList.remove('show');
+function closeAddonModal() {
+  el.addonModal.classList.remove('open');
   document.body.classList.remove('no-scroll');
+}
+
+/** 多行文本框：每行一个插件地址，逐个连接并批量登记 */
+async function addAddonsFromModal() {
+  const urls = el.addonUrls.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  if (!urls.length) {
+    toast('请至少填写一个插件地址', 'warn');
+    el.addonUrls.focus();
+    return;
+  }
+
+  const btn = el.addonModalSubmit;
+  btn.disabled = true;
+  btn.textContent = '添加中…';
+  let ok = 0;
+  let failed = 0;
+
+  try {
+    for (const url of urls) {
+      const done = await connect(url, { silent: true });
+      if (done) ok++; else failed++;
+    }
+    if (ok) {
+      el.addonUrls.value = '';
+      closeAddonModal();
+      renderAddonList();
+      await buildHome();
+      route();
+    }
+    if (failed) toast(`成功 ${ok} 个，失败 ${failed} 个`, 'warn');
+    else toast(`已添加 ${ok} 个插件`, 'ok');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '添加';
+  }
 }
 
 /* ==================== 插件管理 ==================== */
@@ -266,7 +245,7 @@ function renderAddonList() {
   const list = state.addonList;
 
   if (!list.length) {
-    el.addonList.innerHTML = '<p class="hint">还没有添加任何插件。</p>';
+    el.addonList.innerHTML = '<p class="hint">还没有添加任何插件，点右上角「添加插件」开始。</p>';
     return;
   }
 
@@ -324,36 +303,10 @@ function shortUrl(url) {
   }
 }
 
-/** 添加插件：输入地址 → 连接 → 存入列表 */
-async function addAddonFromInput() {
-  const input = el.addonUrlInput;
-  const raw = input.value.trim();
-  if (!raw) {
-    toast('请先填写插件地址', 'warn');
-    input.focus();
-    return;
-  }
-
-  el.addonAddBtn.disabled = true;
-  el.addonAddBtn.textContent = '连接中…';
-
-  try {
-    const ok = await connect(raw);
-    if (ok) {
-      input.value = '';
-      toast('插件已添加并切换', 'ok');
-    }
-  } finally {
-    el.addonAddBtn.disabled = false;
-    el.addonAddBtn.textContent = '添加';
-  }
-}
-
 /** 切换到已添加的插件 */
 async function switchAddon(id) {
   const item = state.addonList.find((a) => a.id === id);
   if (!item || id === state.activeId) return;
-  closeSwitcher();
   await connect(item.url, { addonId: id });
   toast(`已切换到「${item.name}」`, 'ok');
 }
@@ -366,10 +319,9 @@ function removeAddon(id) {
   const wasActive = id === state.activeId;
   state.addonList = store.addons.remove(id);
   renderAddonList();
-  renderSwitcher();
 
   if (wasActive) {
-    // 移除当前插件后，尝试连到剩下的第一个；没有则回落到默认插件
+    // 移除当前插件后自动切到剩下的第一个；没有则展示空状态
     const next = state.addonList[0];
     if (next) {
       connect(next.url, { addonId: next.id });
@@ -377,79 +329,32 @@ function removeAddon(id) {
       state.activeId = '';
       state.client = null;
       state.manifest = null;
-      el.addonStatus.textContent = '未连接';
+      state.sections = [];
+      el.addonStatus.textContent = '未添加插件';
       el.addonStatus.className = 'addon-status';
-      el.home.innerHTML = `
-        <div class="empty-state">
-          <h2>尚未添加插件</h2>
-          <p>在右上角设置中添加一个 Stremio 插件地址即可开始浏览。</p>
-          <button class="btn primary" id="emptyAddBtn">打开设置</button>
-        </div>`;
-      const btn = document.getElementById('emptyAddBtn');
-      if (btn) btn.addEventListener('click', () => openSettings());
+      renderNoAddon();
+      route();
     }
-    toast(`已移除「${item.name}」`);
-  } else {
-    toast(`已移除「${item.name}」`);
   }
+  toast(`已移除「${item.name}」`);
 }
 
-/* ==================== 快速切换器 ==================== */
-
-function toggleSwitcher() {
-  if (el.addonSwitcher.classList.contains('open')) {
-    closeSwitcher();
-  } else {
-    openSwitcher();
-  }
+/** 没有任何插件时的首页空状态 */
+function renderNoAddon() {
+  el.heroSection.innerHTML = '';
+  el.resumeBanner.style.display = 'none';
+  el.favRow.style.display = 'none';
+  el.catalogSections.innerHTML = `
+    <div class="empty-state">
+      <h2>还没有添加插件</h2>
+      <p>到「插件」页添加一个 Stremio 插件地址，就能开始浏览影视。</p>
+      <button class="btn primary" id="emptyAddBtn">添加插件</button>
+    </div>`;
+  const btn = document.getElementById('emptyAddBtn');
+  if (btn) btn.addEventListener('click', openAddonModal);
 }
 
-function openSwitcher() {
-  renderSwitcher();
-  el.addonSwitcher.classList.add('open');
-  el.addonSwitchBtn.setAttribute('aria-expanded', 'true');
-}
-
-function closeSwitcher() {
-  el.addonSwitcher.classList.remove('open');
-  el.addonSwitchBtn.setAttribute('aria-expanded', 'false');
-}
-
-function renderSwitcher() {
-  const list = state.addonList;
-  const active = list.find((a) => a.id === state.activeId);
-
-  // 按钮上显示当前插件名
-  const label = el.addonSwitchBtn.querySelector('.switcher-label');
-  if (label) label.textContent = active ? (active.name || '未命名插件') : '未连接';
-
-  if (!list.length) {
-    el.addonSwitchMenu.innerHTML = '<div class="switcher-empty">尚未添加插件</div>';
-    return;
-  }
-
-  el.addonSwitchMenu.innerHTML = list.map((a) => `
-    <button class="switcher-item ${a.id === state.activeId ? 'active' : ''}" data-switch="${escapeHtml(a.id)}" role="option">
-      <span class="switcher-item-name">${escapeHtml(a.name || '未命名插件')}</span>
-      ${a.version ? `<span class="switcher-item-ver">v${escapeHtml(a.version)}</span>` : ''}
-      ${a.id === state.activeId ? '<span class="switcher-item-check">✓</span>' : ''}
-    </button>`).join('')
-    + '<button class="switcher-item switcher-manage" id="switcherManageBtn">管理插件…</button>';
-
-  el.addonSwitchMenu.querySelectorAll('[data-switch]').forEach((btn) => {
-    btn.addEventListener('click', () => switchAddon(btn.dataset.switch));
-  });
-
-  const manageBtn = el.addonSwitchMenu.querySelector('#switcherManageBtn');
-  if (manageBtn) {
-    manageBtn.addEventListener('click', () => {
-      closeSwitcher();
-      openSettings();
-    });
-  }
-}
-
-async function connect(url, { addonId = '' } = {}) {
+async function connect(url, { addonId = '', silent = false } = {}) {
   el.loading.classList.add('show');
   el.addonStatus.textContent = '正在连接插件…';
   el.addonStatus.className = 'addon-status';
@@ -484,29 +389,35 @@ async function connect(url, { addonId = '' } = {}) {
     }
     store.addonUrl.set(client.manifestUrl);
 
-    el.addonUrlInput.value = client.manifestUrl;
     el.addonStatus.textContent = `已连接：${manifest.name} v${manifest.version}`;
     el.addonStatus.className = 'addon-status ok';
     el.loading.classList.remove('show');
 
     renderAddonList();
-    renderSwitcher();
     renderConfigForm();
 
-    await buildHome();
-    route();
+    if (!silent) {
+      await buildHome();
+      route();
+    }
     return true;
   } catch (err) {
     el.loading.classList.remove('show');
     el.addonStatus.textContent = `连接失败：${err.message}`;
     el.addonStatus.className = 'addon-status error';
     if (!state.client) {
-      el.home.innerHTML = `
+      el.heroSection.innerHTML = '';
+      el.resumeBanner.style.display = 'none';
+      el.favRow.style.display = 'none';
+      el.catalogSections.innerHTML = `
         <div class="empty-state">
           <h2>无法连接到插件</h2>
           <p>${escapeHtml(err.message)}</p>
-          <p class="hint">请在右上角设置中检查插件地址。</p>
+          <p class="hint">到「插件」页检查插件地址后重试。</p>
+          <button class="btn primary" id="emptyAddBtn">添加插件</button>
         </div>`;
+      const btn = document.getElementById('emptyAddBtn');
+      if (btn) btn.addEventListener('click', openAddonModal);
     }
     return false;
   }
@@ -532,6 +443,8 @@ async function buildHome() {
 }
 
 function renderHome() {
+  // 没有插件时保留空状态提示，不要被空目录覆盖
+  if (!state.client || !state.manifest) return;
   const sections = state.sections || [];
 
   // Hero：取第一个目录的第一条作为主推
@@ -578,7 +491,9 @@ function renderHome() {
 
   // 继续观看
   const prog = Object.entries(store.progress.getAll())
-    .filter(([, v]) => v && v.currentTime > 5 && v.duration > 0 && v.currentTime < v.duration - 30)
+    // 短片不用固定的 30 秒尾巴，否则 10 秒的样片永远进不了继续观看
+    .filter(([, v]) => v && v.currentTime > 5 && isFinite(v.duration) && v.duration > 0
+      && v.currentTime < v.duration - Math.min(30, v.duration * 0.1))
     .sort((a, b) => (b[1].updatedAt || 0) - (a[1].updatedAt || 0))
     .slice(0, 8);
 
@@ -587,7 +502,7 @@ function renderHome() {
     el.resumeBanner.innerHTML = `
       <h2 class="row-title">继续观看</h2>
       <div class="grid">${prog.map(([key, v]) => `
-        <article class="card resume" data-type="${escapeHtml(v.type)}" data-id="${escapeHtml(v.id)}">
+        <article class="card resume" data-type="${escapeHtml(v.type)}" data-id="${escapeHtml(v.id)}" data-vid="${escapeHtml(v.videoId || v.id)}">
           <div class="poster-wrap">
             <img src="${escapeHtml(imgUrl(v.poster))}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">
             <div class="progress-bar"><i style="width:${Math.min(100, (v.currentTime / v.duration) * 100)}%"></i></div>
@@ -638,10 +553,21 @@ function metaCard(meta) {
 }
 
 function bindMetaCards(root) {
-  root.querySelectorAll('.card').forEach((card) => {
+  // 普通卡片进详情页；「继续观看」卡片直接带着保存的分集与进度进播放页
+  root.querySelectorAll('.card:not(.resume)').forEach((card) => {
     card.addEventListener('click', (e) => {
       if (e.target.dataset.fav) return;
       openDetail(card.dataset.type, card.dataset.id);
+    });
+  });
+  root.querySelectorAll('.card.resume').forEach((card) => {
+    card.addEventListener('click', () => {
+      setHash({
+        view: 'player',
+        type: card.dataset.type,
+        id: card.dataset.id,
+        vid: card.dataset.vid || card.dataset.id,
+      });
     });
   });
   root.querySelectorAll('[data-fav]').forEach((btn) => {
@@ -993,7 +919,8 @@ async function renderPlayer(type, id, videoId) {
     });
 
     const prog = store.progress.get(type, id);
-    const startTime = prog && prog.videoId === vid ? prog.currentTime : 0;
+    // 老记录可能没有 videoId；只要没有明确指向别集，就按记忆位置续播
+    const startTime = prog && (!prog.videoId || prog.videoId === vid) ? (prog.currentTime || 0) : 0;
 
     // 挂字幕
     state.subtitleTracks = await state.player.attachSubtitles(subs);
@@ -1042,6 +969,7 @@ function handlePlayerState(evt) {
       const pct = evt.duration ? (evt.currentTime / evt.duration) * 100 : 0;
       el.progressBar.style.width = `${pct}%`;
       el.timeLabel.textContent = `${fmtTime(evt.currentTime)} / ${fmtTime(evt.duration)}`;
+      saveProgress();
       break;
     }
     case 'ended': {
@@ -1076,21 +1004,31 @@ function handlePlayerState(evt) {
   }
 }
 
-/* 进度保存 */
-setInterval(() => {
+/* 进度保存：播放中节流写入；播到片尾不再覆盖上一次的有效进度 */
+let lastProgressSave = 0;
+function saveProgress(force = false) {
   if (state.view !== 'player' || !state.player || !state.currentMeta) return;
   const cur = state.player.currentTime;
-  if (!cur) return;
-  store.progress.set(state.currentMeta.type, state.currentMeta.id, {
+  const dur = state.player.duration;
+  if (!cur || (isFinite(dur) && dur > 0 && cur >= dur - 1)) return;
+
+  const now = Date.now();
+  if (!force && now - lastProgressSave < 1000) return;
+  lastProgressSave = now;
+
+  const type = state.currentMeta.type || qs('type') || 'movie';
+  const id = state.currentMeta.id || qs('id');
+  if (!id) return;
+  store.progress.set(type, id, {
     currentTime: cur,
-    duration: state.player.duration,
+    duration: dur,
     videoId: state.currentVideoId,
     poster: posterOf(state.currentMeta),
     title: state.currentMeta.name,
-    type: state.currentMeta.type,
-    id: state.currentMeta.id,
+    type,
+    id,
   });
-}, 5000);
+}
 
 /* ==================== 设置 ==================== */
 
@@ -1162,7 +1100,9 @@ function route() {
   }
 
   el.home.style.display = view === 'home' ? '' : 'none';
-  el.searchResults.style.display = view === 'search' ? '' : 'none';
+  el.searchPage.style.display = view === 'search' ? '' : 'none';
+  el.pluginsPage.style.display = view === 'plugins' ? '' : 'none';
+  el.settingsPage.style.display = view === 'settings' ? '' : 'none';
   el.detail.style.display = view === 'detail' ? '' : 'none';
   el.player.style.display = view === 'player' ? '' : 'none';
 
@@ -1175,17 +1115,27 @@ function route() {
   } else if (view === 'search') {
     const q = qs('q') || '';
     el.searchInput.value = q;
-    renderSearch(q);
+    if (!state.client) {
+      el.searchResults.innerHTML = '<div class="empty-state"><h2>尚未添加插件</h2><p>请先到「插件」页添加插件。</p></div>';
+    } else if (q) {
+      renderSearch(q);
+    } else {
+      el.searchResults.innerHTML = '<div class="empty-state"><h2>搜索影视</h2><p>输入片名后回车搜索。</p></div>';
+    }
+  } else if (view === 'plugins') {
+    renderAddonList();
+  } else if (view === 'settings') {
+    renderConfigForm();
   } else if (view === 'detail') {
-    renderDetail(qs('type'), qs('id'));
+    if (state.client) renderDetail(qs('type'), qs('id'));
   } else if (view === 'player') {
-    renderPlayer(qs('type'), qs('id'), qs('vid'));
+    if (state.client) renderPlayer(qs('type'), qs('id'), qs('vid'));
   }
 }
 
 /** 根据当前视图高亮底部 tab */
 function updateTabs(view) {
-  const map = { home: 'tabHome', search: 'tabSearch' };
+  const map = { home: 'tabHome', search: 'tabSearch', plugins: 'tabPlugins', settings: 'tabSettings' };
   // 详情页/播放页没有对应 tab，不高亮任何项（视觉上保持中性）
   const activeId = map[view] || null;
   [el.tabHome, el.tabSearch, el.tabPlugins, el.tabSettings].forEach((t) => {
