@@ -1,6 +1,6 @@
 # 影视中心 · Stremio 网页壳子
 
-用网页界面浏览并播放 Stremio 插件提供的内容。**不绑定任何特定插件**——在设置里填入任意插件的 `manifest.json` 地址即可切换。
+用网页界面浏览并播放 Stremio 插件提供的内容。**不绑定任何特定插件**——在「插件」页填入任意插件的 `manifest.json` 地址即可切换，壳子不内置任何示例插件。
 
 ## 〇、在线地址
 
@@ -25,8 +25,11 @@
 > 旧地址 `https://17683813062.github.io/jennyhow-addon/manifest.json` 与
 > `https://17683813062.github.io/stremio-addon/manifest.json` 仍可用，但推荐用上表的统一地址。
 
-添加方式：**右上角齿轮 → 插件管理 → 粘贴 manifest.json 地址 → 添加**，
-添加后点条目右侧的「切换」即可激活，支持同时添加多个插件。
+添加方式：底部（宽屏为左侧）Tab 栏 → **插件** → 右上角「添加插件」→
+在弹窗里粘贴 `manifest.json` 地址（**每行一个，可一次贴多个**）→ 添加。
+添加后在列表里点击条目即可切换，支持同时添加多个插件。
+
+> 壳子不再内置任何示例插件，插件完全由你自己添加。
 
 **注意**：橘子TV 是「运行时插件」，依赖本壳子内置的适配器（浏览器内算签名、直连站点 API），
 因此**只能在支持 `x-runtime` 的本壳子里使用**，标准 Stremio 客户端无法识别它。
@@ -65,15 +68,34 @@
 | 播放 | 播放源可手动切换，按画质自动排序 |
 | 字幕 | 自动识别 SRT/VTT，SRT 实时转 VTT，中英文切换 |
 | 多画质 | 从播放源名称自动识别 2160p/1080p/720p 等标签 |
-| 续播 | 记录播放位置，首页显示"继续观看" |
+| 续播 | 记录播放位置，首页显示"继续观看"；**从「继续观看」进入会直接跳到上次位置** |
 | 收藏 | 本地收藏夹 |
 | 搜索 | 优先服务端搜索，静态插件自动降级为本地过滤 |
 | 配置 | 自动渲染 manifest 声明的 `config` 项 |
-| 换插件 | 设置面板里改地址即可切换任意插件 |
-| **底部 Tab 栏** | iOS 玻璃拟态导航栏：首页 / 搜索 / 插件 / 设置，搜索和设置都从底部进入 |
-| **宽屏适配** | 屏幕 ≥1024px 时 Tab 栏自动移到左侧竖排 |
+| 换插件 | 「插件」页点条目即可切换任意插件 |
+| **Tab 栏** | iOS 玻璃拟态导航栏：首页 / 搜索 / 插件 / 设置，四个都是独立页面（hash 路由），无图标 |
+| **插件弹窗添加** | 「添加插件」弹窗 + 多行文本框，一行一个地址，支持批量添加 |
+| **宽屏适配** | 屏幕 ≥1024px 时 Tab 栏自动移到左侧竖排（纯 CSS `@media`，随窗口实时切换，无需刷新） |
 | **沉浸详情** | 影视详情页隐藏顶栏，改为左上角玻璃悬浮返回键 |
 | **选集排序** | 详情页与播放页选集均支持正序 / 倒序一键切换（偏好本地持久保存） |
+
+### 宽屏是怎么做的
+
+**不靠 JS 监听 resize**，全部交给 CSS 媒体查询，浏览器原生实时响应：
+
+```css
+/* 默认：底部横向玻璃 tab 栏 */
+.tabbar { position: fixed; left: 0; right: 0; bottom: 0; height: var(--tabbar-h); }
+
+/* ≥1024px：变成左侧竖排栏，主内容整体右移让位 */
+@media (min-width: 1024px) {
+  .tabbar { left: 0; right: auto; top: 0; bottom: 0; width: var(--side-w); flex-direction: column; }
+  #header, #app { margin-left: var(--side-w); }
+}
+```
+
+`tools/pages-check.js` 会用无头 Chrome 在多个宽度下逐页截图验证：
+改视口宽度（不刷新页面）后布局能立即在「底部横排 ↔ 左侧竖排」之间切换。
 
 ## 三、本地运行
 
@@ -92,11 +114,17 @@ python tools/serve.py 7002
 ## 四、验证
 
 ```bash
-node tools/verify_client.js     # 端到端：连插件、读目录、验搜索、验字幕、验视频源
-node tools/test_subtitles.js    # 单元：SRT→VTT 转换的 16 项边界情况
+node tools/verify_client.js      # 端到端：连插件、读目录、验搜索、验字幕、验视频源
+node tools/verify_addons.js      # 插件管理 / 弹窗 / Tab 页面结构自检（59 项）
+node tools/test_subtitles.js     # 单元：SRT→VTT 转换的 16 项边界情况
+node tools/pages-check.js        # 宽窄屏多页面布局实测（无头 Chrome 截图 + 探针）
 ```
 
 `verify_client.js` 会真实请求插件线上接口，覆盖 URL 编码、搜索降级、meta 解析、播放源解析、字幕下载、视频源 Range 请求。
+
+`pages-check.js` 需要本地起服务（`node tools/serve.js 7011`），它会用 CDP 驱动无头 Chrome，
+在 1440px / 480px 下把首页、搜索、插件、设置、详情、添加插件弹窗各截一张图，
+并断言 tab 栏方向、内容区偏移、是否横向溢出、详情页是否隐藏顶栏。
 
 ## 五、播放源类型支持
 
@@ -112,8 +140,10 @@ node tools/test_subtitles.js    # 单元：SRT→VTT 转换的 16 项边界情�
 纯静态站点，任意静态托管都行：
 
 ```bash
-# GitHub Pages
-#   把目录推上去，Settings → Pages 指向分支根目录
+# GitHub Pages（脚本一键发布，走 REST API，不依赖本机 git push）
+node publish.js
+# 脚本提交到 gh-pages 分支后，还需手动触发一次 Pages 构建：
+#   POST https://api.github.com/repos/17683813062/stremio-web-player/pages/builds
 
 # Vercel / Netlify
 #   构建命令留空，发布目录填本目录
@@ -125,21 +155,27 @@ node tools/test_subtitles.js    # 单元：SRT→VTT 转换的 16 项边界情�
 
 ```
 web-player/
-├── index.html          # 页面骨架（三个视图容器）
-├── css/style.css       # 深色影院风格样式
+├── index.html          # 页面骨架（首页/搜索/插件/设置/详情/播放 + 底部 tab 栏 + 插件弹窗）
+├── css/style.css       # 深色影院风格样式（含宽屏媒体查询）
 ├── js/
 │   ├── api.js          # 插件协议客户端：URL 构造、请求、搜索降级、运行时委托
-│   ├── player.js       # 播放器内核：多源类型、HLS、YouTube
+│   ├── player.js       # 播放器内核：多源类型、HLS、YouTube、续播定位
 │   ├── subtitles.js    # SRT→VTT 转换、语言名映射
-│   ├── store.js        # localStorage：进度、收藏、配置
-│   ├── app.js          # 视图路由与渲染
+│   ├── store.js        # localStorage：进度、收藏、配置、插件列表
+│   ├── app.js          # 视图路由与渲染（hash 路由的五个页面）
 │   └── runtime/
 │       └── juzitv87.js # 橘子TV 运行时适配器：浏览器内签名 + 直连站点 API
+├── publish.js          # 通过 REST API 发布到 GitHub Pages（gh-pages）
 └── tools/
     ├── serve.js        # 本地静态服务器（零依赖）
     ├── serve.py        # 同上，Python 版
     ├── verify_client.js # 端到端接口验证
-    └── test_subtitles.js # 字幕转换单元测试
+    ├── verify_addons.js # 插件管理与 UI 结构自检
+    ├── verify_search_client.js # 搜索降级验证
+    ├── test_subtitles.js # 字幕转换单元测试
+    ├── pages-check.js  # 宽窄屏多页面布局实测（无头 Chrome）
+    ├── wide-check.js   # 视口宽度切换实测
+    └── seed.html       # 测试用：写入插件配置后跳回首页
 ```
 
 ## 八、已知限制
