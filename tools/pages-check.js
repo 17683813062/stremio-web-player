@@ -79,14 +79,23 @@ async function main() {
   await send('Page.enable');
   await send('Runtime.enable');
   await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
-  await send('Page.navigate', { url: `${BASE}/tools/seed.html` });
-  await sleep(2500);
+  await send('Page.navigate', { url: `${BASE}/` });
+  await sleep(1200);
 
   const evalJs = async (expression) => {
     const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
     return r.result.value;
   };
 
+  // 直接在当前源注入插件配置（不依赖 seed.html），然后重载
+  await evalJs(`(() => {
+    const url = 'https://17683813062.github.io/movie-hub/demo/manifest.json';
+    localStorage.setItem('swp.addons', JSON.stringify([{ id: 'org.example.staticmovie', url, name: '静态影视示例', version: '1.0.0', addedAt: Date.now() }]));
+    localStorage.setItem('swp.activeAddon', JSON.stringify('org.example.staticmovie'));
+    localStorage.setItem('swp.addonUrl', JSON.stringify(url));
+  })()`);
+  await send('Page.reload');
+  await sleep(2500);
   // 等首页卡片
   for (let i = 0; i < 40; i++) {
     if ((await evalJs('document.querySelectorAll(".card").length')) > 0) break;

@@ -72,7 +72,24 @@ async function main() {
 
   // 打开首页（先访问 seed 页写入插件配置，再跳回壳子）
   await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
-  await send('Page.navigate', { url: `${BASE}/tools/seed.html` });
+  await send('Page.navigate', { url: `${BASE}/` });
+  await sleep(1200);
+
+  const seed = async () => {
+    const r = await send('Runtime.evaluate', {
+      returnByValue: true,
+      expression: `(() => {
+        const url = 'https://17683813062.github.io/movie-hub/demo/manifest.json';
+        localStorage.setItem('swp.addons', JSON.stringify([{ id: 'org.example.staticmovie', url, name: '静态影视示例', version: '1.0.0', addedAt: Date.now() }]));
+        localStorage.setItem('swp.activeAddon', JSON.stringify('org.example.staticmovie'));
+        localStorage.setItem('swp.addonUrl', JSON.stringify(url));
+        return true;
+      })()`,
+    });
+    return r.result.value;
+  };
+  await seed();
+  await send('Page.reload');
   await sleep(2500);
 
   // 等首页卡片渲染出来
