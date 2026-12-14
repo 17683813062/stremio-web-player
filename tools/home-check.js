@@ -143,13 +143,14 @@ async function main() {
     const wantSide = w >= 640;
     const ok = wantSide
       ? (info.dir === 'column' && info.railW === (w >= 1024 ? 84 : 64) && info.appML === `${w >= 1024 ? 84 : 64}px`)
-      : (info.dir === 'row' && info.railH === 60 && info.appML === '0px');
+      : (info.dir === 'row' && info.railH === 64 && info.appML === '0px');
     check(`${name} ${w}x${h} → ${wantSide ? '左侧竖栏' : '底部横栏'}`, ok, JSON.stringify(info));
     check(`${name} 无横向溢出`, !info.overflow);
     // 胶囊 + 毛玻璃：圆角要大、带 backdrop blur
     check(`${name} Tab 栏为胶囊圆角`, info.radius >= 20, `radius=${info.radius}`);
     check(`${name} Tab 栏带毛玻璃模糊`, /blur/.test(info.blur), info.blur);
     check(`${name} Tab 项为胶囊/透镜圆角`, info.itemRadius >= 18, `radius=${info.itemRadius}`);
+    check(`${name} Tab 项为圆形透镜`, info.itemRadius >= 20, `radius=${info.itemRadius}`);
     if (!wantSide) {
       check(`${name} Tab 栏悬浮在底部（不贴边）`, info.bottomGap >= 8, `间距=${info.bottomGap}px`);
     }
@@ -221,7 +222,7 @@ async function main() {
   check('手机端封面有实际尺寸', mob.artW > 40 && mob.artH > 40, `${mob.artW}x${mob.artH}`);
   check('手机端封面已加载并可见', mob.artLoaded && mob.artOpacity > 0.9, `opacity=${mob.artOpacity}`);
   check('手机端封面在轮播内且宽度合理', mob.artW < mob.slideW * 0.45, `art=${mob.artW} slide=${mob.slideW}`);
-  check('选中 tab 有凸起变换', /matrix/.test(mob.activeTransform), mob.activeTransform);
+  check('选中 tab 不做位移', mob.activeTransform === 'none' || !/matrix\(1, 0, 0, 1, 0, -/.test(mob.activeTransform), mob.activeTransform);
   check('选中 tab 有立体投影', mob.activeShadow && mob.activeShadow !== 'none');
   check('选中 tab 使用强调色渐变', /gradient/.test(mob.activeBg));
   await shot('home-mobile-carousel');
