@@ -70,6 +70,19 @@ export class AddonClient {
     if (this._manifest && !reload) return this._manifest;
     const data = await this._get(this.manifestUrl);
     this._manifest = data;
+
+    // 运行时插件：manifest 声明 x-runtime 时，把数据请求委托给浏览器内适配器。
+    // 这样 catalog/meta/stream 在浏览器里实时生成，无需后端服务器，也无需预先全量拉取。
+    if (data && data['x-runtime']) {
+      try {
+        const { matchRuntime } = await import('./runtime/juzitv87.js');
+        const RuntimeClass = matchRuntime(data);
+        if (RuntimeClass) this._runtime = new RuntimeClass(data, this.base);
+      } catch (e) {
+        console.warn('[addon] 运行时适配器加载失败:', e);
+      }
+    }
+
     // 读取用户配置默认值
     const cfg = {};
     for (const item of data.config || []) {
@@ -85,6 +98,8 @@ export class AddonClient {
   supports(resourceName, type) {
     const res = this._manifest?.resources;
     if (!res) return false;
+    // 运行时插件不声明字幕资源，适配器返回空即可
+    if (this._runtime && resourceName === 'subtitles') return false;
     return res.some((r) => {
       if (typeof r === 'string') return r === resourceName;
       if (r.name !== resourceName) return false;
@@ -95,6 +110,7 @@ export class AddonClient {
 
   /** 取得某个 catalog 的条目 */
   async catalog(type, id, extra = null) {
+    if (this._runtime) return this._runtime.catalog(type, id, extra);
     const extraStr = encodeExtra(extra);
     const path = extraStr
       ? `/catalog/${type}/${id}/${extraStr}.json`
@@ -166,6 +182,10 @@ export class AddonClient {
   async search(type, id, keyword, extra = {}) {
     const kwRaw = String(keyword || '').trim();
     if (!kwRaw) return { metas: [], degraded: true };
+    if (this._runtime) {
+      const metas = await this._runtime.search(type, id, keyword);
+      return { metas, degraded: false };
+    }
 
     const query = { ...extra, search: keyword };
     // 1) 服务端搜索
@@ -194,11 +214,13 @@ export class AddonClient {
   }
 
   async meta(type, id) {
+    if (this._runtime) return this._runtime.meta(type, id);
     const data = await this._get(this.base + `/meta/${type}/${id}.json`);
     return data.meta;
   }
 
   async stream(type, videoId) {
+    if (this._runtime) return this._runtime.stream(type, videoId);
     const data = await this._get(this.base + `/stream/${type}/${videoId}.json`);
     return data.streams || [];
   }

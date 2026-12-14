@@ -14,13 +14,23 @@
 
 ### 可直接添加的插件
 
+所有影视插件已合并到同一个仓库 `movie-hub`，统一从下面地址安装：
+
 | 插件 | manifest.json 地址 | 说明 |
 |---|---|---|
-| **韩小圈影视** | `https://17683813062.github.io/jennyhow-addon/manifest.json` | 韩剧/电影/综艺/动漫，播放直连 CDN，零后端 |
-| 静态插件示例 | `https://17683813062.github.io/stremio-addon/manifest.json` | 教学用的演示数据 |
+| **橘子TV · 实时影视** | `https://17683813062.github.io/movie-hub/juzitv87/manifest.json` | 零后端、**运行时获取**、点哪集才解析哪集、剧集完整、直连 CDN ⭐ |
+| **韩小圈影视** | `https://17683813062.github.io/movie-hub/jennyhow/manifest.json` | 韩剧/电影/综艺/动漫，离线有限预生成 + 播放直连 CDN，零后端 |
+| 静态插件示例 | `https://17683813062.github.io/movie-hub/demo/manifest.json` | 教学用的演示数据 |
+
+> 旧地址 `https://17683813062.github.io/jennyhow-addon/manifest.json` 与
+> `https://17683813062.github.io/stremio-addon/manifest.json` 仍可用，但推荐用上表的统一地址。
 
 添加方式：**右上角齿轮 → 插件管理 → 粘贴 manifest.json 地址 → 添加**，
 添加后点条目右侧的「切换」即可激活，支持同时添加多个插件。
+
+**注意**：橘子TV 是「运行时插件」，依赖本壳子内置的适配器（浏览器内算签名、直连站点 API），
+因此**只能在支持 `x-runtime` 的本壳子里使用**，标准 Stremio 客户端无法识别它。
+另外两个静态插件在任何标准 Stremio 客户端里都能用。
 
 ## 一、它是怎么工作的
 
@@ -35,6 +45,12 @@
    ├─ GET {插件}/stream/{type}/{vid}.json    → 播放源列表
    └─ GET {插件}/subtitles/{type}/{id}.json  → 字幕
 ```
+
+静态插件（demo / jennyhow）走上面的纯 JSON 请求。
+橘子TV 则走**运行时适配器**：manifest 里带 `x-runtime: "juzitv87"` 字段，
+壳子检测到后把 catalog/meta/stream 交给 `js/runtime/juzitv87.js`，
+在浏览器内计算 MD5 签名、直连站点 API 实时取数据，播放地址直接交给 hls.js 拉 CDN。
+整个过程没有自建服务器，也不需要全量拉取。
 
 关键前提：**插件必须返回 `Access-Control-Allow-Origin` 头**，否则浏览器会拦截跨域请求。
 好消息是 GitHub Pages 对 `.json` 文件默认就返回 `Access-Control-Allow-Origin: *`，
@@ -108,11 +124,13 @@ web-player/
 ├── index.html          # 页面骨架（三个视图容器）
 ├── css/style.css       # 深色影院风格样式
 ├── js/
-│   ├── api.js          # 插件协议客户端：URL 构造、请求、搜索降级
+│   ├── api.js          # 插件协议客户端：URL 构造、请求、搜索降级、运行时委托
 │   ├── player.js       # 播放器内核：多源类型、HLS、YouTube
 │   ├── subtitles.js    # SRT→VTT 转换、语言名映射
 │   ├── store.js        # localStorage：进度、收藏、配置
-│   └── app.js          # 视图路由与渲染
+│   ├── app.js          # 视图路由与渲染
+│   └── runtime/
+│       └── juzitv87.js # 橘子TV 运行时适配器：浏览器内签名 + 直连站点 API
 └── tools/
     ├── serve.js        # 本地静态服务器（零依赖）
     ├── serve.py        # 同上，Python 版
