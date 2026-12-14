@@ -154,7 +154,8 @@ node tools/verify_client.js      # 端到端：连插件、读目录、验搜索
 node tools/verify_addons.js      # 插件管理 / 弹窗 / Tab 页面结构自检（59 项）
 node tools/test_subtitles.js     # 单元：SRT→VTT 转换的 16 项边界情况
 node tools/pages-check.js        # 宽窄屏多页面布局实测（无头 Chrome 截图 + 探针）
-node tools/home-check.js         # 首页实测：断点 / 轮播 / 骨架屏 / 懒加载 / 滚动归零（37 项）
+node tools/home-check.js         # 首页实测：断点 / 轮播 / 骨架屏 / 懒加载 / 滚动归零（65 项）
+node tools/hero-art-probe.js     # 定点探测：手机端轮播竖版封面是否真的渲染出来
 ```
 
 `verify_client.js` 会真实请求插件线上接口，覆盖 URL 编码、搜索降级、meta 解析、播放源解析、字幕下载、视频源 Range 请求。
@@ -212,6 +213,7 @@ web-player/
     ├── test_subtitles.js # 字幕转换单元测试
     ├── pages-check.js  # 宽窄屏多页面布局实测（无头 Chrome）
     ├── home-check.js   # 首页实测：断点/轮播/骨架屏/懒加载/滚动归零
+    ├── hero-art-probe.js # 手机端轮播封面渲染定点探测
     ├── wide-check.js   # 视口宽度切换实测
     └── seed.html       # 测试用：写入插件配置后跳回首页
 ```
