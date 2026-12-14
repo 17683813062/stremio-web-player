@@ -17,6 +17,10 @@
   --ok: #35d07f;
   --radius: 12px;
   --header-h: 62px;
+  --tabbar-h: 64px;
+  --side-w: 84px;
+  --glass-bg: rgba(24, 28, 38, 0.62);
+  --glass-brd: rgba(255, 255, 255, 0.14);
   --shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
 }
 
@@ -103,6 +107,84 @@ a:hover { text-decoration: underline; }
 }
 .addon-status.ok { color: var(--ok); border-color: rgba(53, 208, 127, .3); }
 .addon-status.error { color: var(--danger); border-color: rgba(255, 92, 92, .3); }
+
+/* 详情页隐藏头部（沉浸式，返回用详情内的悬浮按钮） */
+body.hide-header #header { display: none; }
+
+/* ============ 底部 Tab 栏（iOS 玻璃样式） ============ */
+
+.tabbar {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 160;
+  height: calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px));
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  display: flex; align-items: stretch;
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  backdrop-filter: blur(22px) saturate(180%);
+  border-top: 1px solid var(--glass-brd);
+  box-shadow: 0 -6px 28px rgba(0, 0, 0, .38);
+}
+
+.tab-item {
+  flex: 1; min-width: 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 3px;
+  background: transparent; color: var(--text-faint);
+  border: none; cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: color .16s, background .16s;
+}
+.tab-item:hover { color: var(--text); }
+.tab-item.active { color: var(--accent); }
+.tab-item .tab-icon { font-size: 20px; line-height: 1.1; filter: grayscale(.25); }
+.tab-item.active .tab-icon { filter: none; }
+.tab-item .tab-label { font-size: 10.5px; font-weight: 600; letter-spacing: .2px; }
+
+/* ============ 搜索面板（玻璃样式，从底部弹起） ============ */
+
+.search-overlay {
+  position: fixed; inset: 0; z-index: 170;
+  background: rgba(6, 8, 12, .5);
+  -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px);
+  opacity: 0; visibility: hidden; transition: opacity .2s, visibility 0s linear .2s;
+}
+.search-overlay.show { opacity: 1; visibility: visible; transition: opacity .2s, visibility 0s; }
+
+.search-sheet {
+  position: fixed; left: 0; right: 0; z-index: 180;
+  bottom: 0;
+  padding: 14px 16px calc(14px + env(safe-area-inset-bottom, 0px) + var(--tabbar-h));
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+  border-top: 1px solid var(--glass-brd);
+  transform: translateY(100%); visibility: hidden;
+  transition: transform .26s cubic-bezier(.2,.8,.2,1), visibility 0s linear .26s;
+}
+.search-sheet.open {
+  transform: translateY(0); visibility: visible;
+  transition: transform .26s cubic-bezier(.2,.8,.2,1), visibility 0s;
+}
+.search-sheet-inner {
+  display: flex; align-items: center; gap: 10px;
+  height: 44px; padding: 0 14px;
+  background: rgba(255,255,255,.06);
+  border: 1px solid var(--glass-brd); border-radius: 22px;
+}
+.search-sheet-icon { font-size: 15px; opacity: .7; }
+.search-sheet-inner input {
+  flex: 1; min-width: 0; height: 100%;
+  background: transparent; color: var(--text);
+  border: none; outline: none; font-size: 14px;
+}
+.search-sheet-inner input::placeholder { color: var(--text-faint); }
+.search-sheet-close {
+  flex-shrink: 0; width: 28px; height: 28px;
+  display: grid; place-items: center;
+  background: transparent; color: var(--text-dim);
+  border: none; border-radius: 50%; font-size: 14px; cursor: pointer;
+}
+.search-sheet-close:hover { background: rgba(255,255,255,.08); color: var(--text); }
 
 /* ============ 设置面板 ============ */
 
@@ -252,19 +334,33 @@ body.no-scroll { overflow: hidden; }
 }
 .caret { font-size: 10px; color: var(--text-faint); }
 
+.switcher { position: fixed; z-index: 210; }
 .switcher-menu {
-  position: absolute; top: calc(100% + 8px); right: 0; z-index: 210;
-  min-width: 230px; max-width: 300px;
+  position: fixed;
+  left: 12px; right: 12px; bottom: calc(var(--tabbar-h) + 10px + env(safe-area-inset-bottom, 0px));
+  z-index: 210;
+  max-width: 360px; margin: 0 auto;
   padding: 6px;
   background: var(--bg-elev-2);
-  border: 1px solid var(--border); border-radius: 12px;
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  backdrop-filter: blur(20px) saturate(180%);
+  border: 1px solid var(--glass-brd); border-radius: 14px;
   box-shadow: var(--shadow);
-  opacity: 0; visibility: hidden; transform: translateY(-6px);
+  opacity: 0; visibility: hidden; transform: translateY(10px);
   transition: opacity .16s ease, transform .16s ease, visibility 0s linear .16s;
 }
 .switcher.open .switcher-menu {
   opacity: 1; visibility: visible; transform: translateY(0);
   transition: opacity .16s ease, transform .16s ease, visibility 0s linear 0s;
+}
+
+/* 宽屏：插件菜单从左下角 tab 附近弹出 */
+@media (min-width: 1024px) {
+  .switcher-menu {
+    left: calc(var(--side-w) + 10px); right: auto; bottom: 16px;
+    margin: 0; transform: translateX(-6px);
+  }
+  .switcher.open .switcher-menu { transform: translateX(0); }
 }
 
 .switcher-item {
@@ -307,7 +403,7 @@ body.no-scroll { overflow: hidden; }
 
 /* ============ 通用 ============ */
 
-#app { padding-bottom: 60px; }
+#app { padding-bottom: calc(var(--tabbar-h) + 24px + env(safe-area-inset-bottom, 0px)); }
 .row-block { padding: 0 22px; }
 
 .btn {
@@ -466,7 +562,36 @@ body.no-scroll { overflow: hidden; }
 .detail-actions { display: flex; gap: 12px; flex-wrap: wrap; }
 .resume-tip { margin: 14px 0 0; font-size: 12.5px; color: var(--accent); }
 
+/* 详情页悬浮返回键（头部隐藏时使用，玻璃样式） */
+.detail-back {
+  position: absolute; top: 16px; left: 18px; z-index: 5;
+  width: 38px; height: 38px; display: grid; place-items: center;
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: blur(14px) saturate(180%);
+  backdrop-filter: blur(14px) saturate(180%);
+  color: var(--text); border: 1px solid var(--glass-brd);
+  border-radius: 50%; font-size: 17px; cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background .15s, transform .12s;
+}
+.detail-back:hover { background: rgba(255,255,255,.16); }
+.detail-back:active { transform: scale(.92); }
+
 .episodes { max-width: 1100px; margin: 0 auto; padding: 30px 22px; }
+
+/* 选集排序开关 */
+.ep-order {
+  display: inline-flex; align-items: center; gap: 6px;
+  margin-left: 12px; padding: 4px 12px;
+  background: rgba(255,255,255,.06);
+  border: 1px solid var(--glass-brd); border-radius: 18px;
+  color: var(--text-dim); font-size: 12px; font-weight: 500;
+  cursor: pointer; vertical-align: middle;
+  -webkit-tap-highlight-color: transparent;
+  transition: color .15s, background .15s, border-color .15s;
+}
+.ep-order:hover { color: var(--text); background: rgba(255,255,255,.1); }
+.ep-order .ep-order-icon { font-size: 13px; }
 .ep-list { display: flex; flex-direction: column; gap: 8px; }
 .ep {
   display: flex; align-items: center; gap: 14px;
@@ -629,4 +754,40 @@ body.no-scroll { overflow: hidden; }
   .detail-hero { padding: 30px 12px; }
   #player { padding: 12px; }
   .episodes { padding: 22px 12px; }
+  .detail-back { top: 12px; left: 12px; }
+}
+
+/* ============ 宽屏：Tab 栏移到左侧竖排 ============ */
+@media (min-width: 1024px) {
+  /* tab 栏变左侧固定竖栏 */
+  .tabbar {
+    left: 0; right: auto; top: 0; bottom: 0;
+    width: var(--side-w); height: auto;
+    padding: 16px 0; padding-bottom: 16px;
+    flex-direction: column; justify-content: flex-start; gap: 6px;
+    border-top: none; border-right: 1px solid var(--glass-brd);
+    box-shadow: 6px 0 28px rgba(0,0,0,.34);
+  }
+  .tab-item {
+    flex: none; width: 100%; height: 66px;
+    border-radius: 14px; gap: 5px;
+  }
+  .tab-item:hover { background: rgba(255,255,255,.05); }
+  .tab-item.active { background: rgba(79,140,255,.12); }
+  .tab-item .tab-icon { font-size: 22px; }
+  .tab-item .tab-label { font-size: 11px; }
+
+  /* 主内容、头部给左侧栏让位 */
+  #header { margin-left: var(--side-w); }
+  #app { margin-left: var(--side-w); }
+
+  /* 浮层让位，避免被左侧栏遮住 */
+  .search-sheet { left: var(--side-w); padding-bottom: 16px; }
+  .search-overlay { left: var(--side-w); }
+  .settings-panel { left: var(--side-w); }
+  .toast { left: calc(50% + var(--side-w) / 2); }
+  .loading-overlay { left: var(--side-w); }
+
+  /* 宽屏详情不隐藏头部的左移已由上面处理；隐藏头部时详情内容也需左移 */
+  body.hide-header #app { margin-left: var(--side-w); }
 }

@@ -28,6 +28,8 @@ const state = {
   activeId: '',
   /** 已添加插件列表 */
   addonList: [],
+  /** 选集顺序：asc 正序 / desc 倒序（持久化到 localStorage） */
+  epOrder: localStorage.getItem('swp.epOrder') === 'desc' ? 'desc' : 'asc',
 };
 
 const el = {};
@@ -110,7 +112,7 @@ async function boot() {
 
 function cacheDom() {
   const ids = [
-    'app', 'header', 'searchInput', 'settingsBtn', 'addonUrlInput', 'loading',
+    'app', 'header', 'searchInput', 'addonUrlInput', 'loading',
     'home', 'detail', 'player', 'toast', 'heroSection', 'catalogSections',
     'searchResults', 'detailContent', 'video', 'iframeHost', 'playerTitle',
     'playerMeta', 'streamList', 'subtitleList', 'episodeList', 'backBtn',
@@ -119,6 +121,8 @@ function cacheDom() {
     'settingsOverlay', 'settingsCloseBtn', 'addonList', 'addonAddBtn',
     'addonSwitcher', 'addonSwitchBtn', 'addonSwitchMenu', 'configScopeName',
     'clearDataBtn',
+    'tabHome', 'tabSearch', 'tabPlugins', 'tabSettings',
+    'searchSheet', 'searchSheetClose', 'searchOverlay',
   ];
   ids.forEach((id) => { el[id] = document.getElementById(id); });
 }
@@ -128,6 +132,7 @@ function bindEvents() {
     if (e.key === 'Enter') {
       const q = e.target.value.trim();
       state.searchQuery = q;
+      closeSearchSheet();
       if (q) {
         setHash({ view: 'search', q });
       } else {
@@ -136,16 +141,46 @@ function bindEvents() {
     }
   });
 
+  /* ---------- 底部 tab 栏 ---------- */
+  el.tabHome.addEventListener('click', () => {
+    closeSearchSheet();
+    setHash({ view: 'home' });
+  });
+
+  el.tabSearch.addEventListener('click', () => {
+    closeSwitcher();
+    openSearchSheet();
+  });
+
+  el.tabPlugins.addEventListener('click', (e) => {
+    e.stopPropagation();
+    closeSearchSheet();
+    toggleSwitcher();
+  });
+
+  el.tabSettings.addEventListener('click', () => {
+    closeSearchSheet();
+    closeSwitcher();
+    toggleSettings();
+  });
+
   // 设置面板：开关
-  el.settingsBtn.addEventListener('click', () => toggleSettings());
   el.settingsCloseBtn.addEventListener('click', () => closeSettings());
   el.settingsOverlay.addEventListener('click', () => closeSettings());
 
-  // ESC 关闭设置面板 / 切换器
+  // 搜索面板：关闭
+  el.searchSheetClose.addEventListener('click', () => closeSearchSheet());
+  el.searchOverlay.addEventListener('click', () => closeSearchSheet());
+
+  // ESC 关闭设置面板 / 搜索面板 / 切换器
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     if (el.settingsPanel.classList.contains('open')) {
       closeSettings();
+      return;
+    }
+    if (el.searchSheet.classList.contains('open')) {
+      closeSearchSheet();
       return;
     }
     if (el.addonSwitcher.classList.contains('open')) {
@@ -183,6 +218,20 @@ function bindEvents() {
     toast('已清除本地观看记录');
     location.reload();
   });
+}
+
+/* ==================== 搜索面板 ==================== */
+
+function openSearchSheet() {
+  el.searchSheet.classList.add('open');
+  el.searchOverlay.classList.add('show');
+  // 保留已有关键词，聚焦输入框方便直接改
+  setTimeout(() => { try { el.searchInput.focus(); } catch (_) {} }, 60);
+}
+
+function closeSearchSheet() {
+  el.searchSheet.classList.remove('open');
+  el.searchOverlay.classList.remove('show');
 }
 
 /* ==================== 设置面板 ==================== */
@@ -696,6 +745,38 @@ async function openDetail(type, id) {
   setHash({ view: 'detail', type, id });
 }
 
+/** 按当前偏好返回选集顺序（副本，不改原数组） */
+function orderedVideos(videos) {
+  const arr = (videos || []).slice();
+  return state.epOrder === 'desc' ? arr.reverse() : arr;
+}
+
+/** 选集排序按钮 HTML */
+function epOrderBtnHtml(id) {
+  const desc = state.epOrder === 'desc';
+  return `<button class="ep-order" id="${id}" title="切换选集排序">
+    <span class="ep-order-icon">${desc ? '↓' : '↑'}</span>${desc ? '倒序' : '正序'}
+  </button>`;
+}
+
+/** 绑定选集排序按钮：切换顺序、重排当前 DOM 列表、持久化 */
+function bindEpOrderBtn(btn, listEl) {
+  if (!btn) return;
+  btn.addEventListener('click', () => {
+    state.epOrder = state.epOrder === 'asc' ? 'desc' : 'asc';
+    try { localStorage.setItem('swp.epOrder', state.epOrder); } catch (_) {}
+    // 重排已渲染的 .ep 元素
+    if (listEl) {
+      const eps = Array.from(listEl.children);
+      if (state.epOrder === 'desc') eps.reverse();
+      eps.forEach((node) => listEl.appendChild(node));
+    }
+    // 更新按钮文案
+    const desc = state.epOrder === 'desc';
+    btn.innerHTML = `<span class="ep-order-icon">${desc ? '↓' : '↑'}</span>${desc ? '倒序' : '正序'}`;
+  });
+}
+
 async function renderDetail(type, id) {
   el.detailContent.innerHTML = '<div class="loading-inline">加载详情…</div>';
   try {
@@ -714,6 +795,7 @@ async function renderDetail(type, id) {
     el.detailContent.innerHTML = `
       <div class="detail-hero" ${bg ? `style="--bg:url('${escapeHtml(bg)}')"` : ''}>
         <div class="detail-overlay"></div>
+        <button class="detail-back" id="detailBackBtn" title="返回" aria-label="返回">←</button>
         <div class="detail-inner">
           <img class="detail-poster" src="${escapeHtml(posterOf(meta))}" alt="" onerror="this.style.visibility='hidden'">
           <div class="detail-info">
@@ -736,9 +818,9 @@ async function renderDetail(type, id) {
       </div>
       ${isSeries ? `
         <section class="episodes">
-          <h2 class="row-title">选集</h2>
-          <div class="ep-list">
-            ${videos.map((v) => `
+          <h2 class="row-title">选集 ${epOrderBtnHtml('detailEpOrderBtn')}</h2>
+          <div class="ep-list" id="detailEpList">
+            ${orderedVideos(videos).map((v) => `
               <button class="ep" data-vid="${escapeHtml(v.id)}">
                 <img src="${escapeHtml(v.thumbnail || posterOf(meta))}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">
                 <span class="ep-info">
@@ -749,6 +831,18 @@ async function renderDetail(type, id) {
           </div>
         </section>` : ''}
     `;
+
+    // 悬浮返回键（头部在详情页隐藏）
+    const backBtn = document.getElementById('detailBackBtn');
+    if (backBtn) {
+      backBtn.addEventListener('click', () => {
+        if (history.length > 1) history.back();
+        else setHash({ view: 'home' });
+      });
+    }
+
+    // 选集排序
+    bindEpOrderBtn(document.getElementById('detailEpOrderBtn'), document.getElementById('detailEpList'));
 
     const playBtn = document.getElementById('detailPlayBtn');
     const firstVideo = videos.length ? videos[0].id : meta.id;
@@ -871,9 +965,9 @@ async function renderPlayer(type, id, videoId) {
     if (isSeries) {
       el.episodeList.style.display = '';
       el.episodeList.innerHTML = `
-        <h3 class="panel-title">剧集</h3>
-        <div class="ep-list small">
-          ${videos.map((v) => `
+        <h3 class="panel-title">剧集 ${epOrderBtnHtml('playerEpOrderBtn')}</h3>
+        <div class="ep-list small" id="playerEpList">
+          ${orderedVideos(videos).map((v) => `
             <button class="ep ${v.id === vid ? 'active' : ''}" data-vid="${escapeHtml(v.id)}">
               <span class="ep-info"><strong>${escapeHtml(v.title || `${v.season}季${v.episode}集`)}</strong></span>
             </button>`).join('')}
@@ -883,6 +977,7 @@ async function renderPlayer(type, id, videoId) {
           setHash({ view: 'player', type, id, vid: btn.dataset.vid });
         });
       });
+      bindEpOrderBtn(document.getElementById('playerEpOrderBtn'), document.getElementById('playerEpList'));
     } else {
       el.episodeList.style.display = 'none';
     }
@@ -1071,6 +1166,10 @@ function route() {
   el.detail.style.display = view === 'detail' ? '' : 'none';
   el.player.style.display = view === 'player' ? '' : 'none';
 
+  // 详情页沉浸式：隐藏头部（返回用详情内悬浮键）
+  document.body.classList.toggle('hide-header', view === 'detail');
+  updateTabs(view);
+
   if (view === 'home') {
     if (state.sections) renderHome();
   } else if (view === 'search') {
@@ -1082,6 +1181,19 @@ function route() {
   } else if (view === 'player') {
     renderPlayer(qs('type'), qs('id'), qs('vid'));
   }
+}
+
+/** 根据当前视图高亮底部 tab */
+function updateTabs(view) {
+  const map = { home: 'tabHome', search: 'tabSearch' };
+  // 详情页/播放页没有对应 tab，不高亮任何项（视觉上保持中性）
+  const activeId = map[view] || null;
+  [el.tabHome, el.tabSearch, el.tabPlugins, el.tabSettings].forEach((t) => {
+    if (!t) return;
+    const on = t.id === activeId;
+    t.classList.toggle('active', on);
+    t.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
 }
 
 /* ==================== 启动 ==================== */
