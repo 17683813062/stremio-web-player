@@ -70,6 +70,19 @@ export class AddonClient {
     if (this._manifest && !reload) return this._manifest;
     const data = await this._get(this.manifestUrl);
     this._manifest = data;
+
+    // 运行时插件：manifest 声明 x-runtime 时，把数据请求委托给浏览器内适配器。
+    // 这样 catalog/meta/stream 在浏览器里实时生成，无需后端服务器，也无需预先全量拉取。
+    if (data && data['x-runtime']) {
+      try {
+        const { matchRuntime } = await import('./runtime/juzitv87.js');
+        const RuntimeClass = matchRuntime(data);
+        if (RuntimeClass) this._runtime = new RuntimeClass(data, this.base);
+      } catch (e) {
+        console.warn('[addon] 运行时适配器加载失败:', e);
+      }
+    }
+
     // 读取用户配置默认值
     const cfg = {};
     for (const item of data.config || []) {
@@ -85,6 +98,8 @@ export class AddonClient {
   supports(resourceName, type) {
     const res = this._manifest?.resources;
     if (!res) return false;
+    // 运行时插件不声明字幕资源，适配器返回空即可
+    if (this._runtime && resourceName === 'subtitles') return false;
     return res.some((r) => {
       if (typeof r === 'string') return r === resourceName;
       if (r.name !== resourceName) return false;
@@ -95,6 +110,7 @@ export class AddonClient {
 
   /** 取得某个 catalog 的条目 */
   async catalog(type, id, extra = null) {
+    if (this._runtime) return this._runtime.catalog(type, id, extra);
     const extraStr = encodeExtra(extra);
     const path = extraStr
       ? `/catalog/${type}/${id}/${extraStr}.json`
@@ -112,34 +128,99 @@ export class AddonClient {
   }
 
   /**
-   * 搜索。服务端搜索不可用时（静态插件常见 404）自动降级为客户端过滤。
+   * 取搜索索引（静态插件预生成的关键词→id 映射）。
+   * 文件名约定：catalog/{type}/{id}_search.json
+   * 不存在时返回 null，调用方降级为客户端过滤。
+   */
+  async searchIndex(type, id) {
+    const key = `idx:${type}/${id}`;
+    if (this._catalogCache.has(key)) return this._catalogCache.get(key);
+    let idx = null;
+    try {
+      idx = await this._get(`${this.base}/catalog/${type}/${id}_search.json`);
+    } catch {
+      idx = null;
+    }
+    this._catalogCache.set(key, idx);
+    return idx;
+  }
+
+  /**
+   * 用搜索索引匹配关键词。
+   * 匹配优先级：完全同名 > 索引关键词命中 > 名称子串包含
+   */
+  async searchByIndex(type, id, keyword) {
+    const idx = await this.searchIndex(type, id);
+    if (!idx) return null;
+
+    const kw = String(keyword || '').trim();
+    if (!kw) return [];
+    const lower = kw.toLowerCase();
+
+    // 1) 完全同名（含年份变体）
+    const exact = idx.names?.[kw] || [];
+    if (exact.length) return exact;
+
+    // 2) 索引关键词命中
+    const hit = idx.keywords?.[kw] || idx.keywords?.[lower] || [];
+    if (hit.length) return hit;
+
+    // 3) 名称子串包含（兜底）
+    const all = await this.catalog(type, id, null);
+    return all
+      .filter((m) => String(m.name || '').toLowerCase().includes(lower))
+      .map((m) => m.id);
+  }
+
+  /**
+   * 搜索。三级降级：
+   *   1) 服务端 search 参数（支持动态搜索的插件）
+   *   2) 静态搜索索引（预生成关键词表，支持拼音首字母/演员/别名）
+   *   3) 客户端名称过滤（最后的兜底）
    * @returns {Promise<{metas: Array, degraded: boolean}>}
    */
   async search(type, id, keyword, extra = {}) {
+    const kwRaw = String(keyword || '').trim();
+    if (!kwRaw) return { metas: [], degraded: true };
+    if (this._runtime) {
+      const metas = await this._runtime.search(type, id, keyword);
+      return { metas, degraded: false };
+    }
+
     const query = { ...extra, search: keyword };
+    // 1) 服务端搜索
     try {
       const metas = await this.catalog(type, id, query);
       if (metas.length) return { metas, degraded: false };
-      // 服务端返回空：再试一次不带 search 的完整目录，做客户端过滤
-      const all = await this.catalog(type, id, null);
-      const kw = keyword.toLowerCase();
-      const filtered = all.filter((m) => (m.name || '').toLowerCase().includes(kw));
-      return { metas: filtered, degraded: true };
-    } catch (err) {
-      // 服务端搜索路径不存在（静态插件 404）→ 客户端过滤兜底
-      const all = await this.catalog(type, id, null);
-      const kw = String(keyword || '').toLowerCase();
-      const filtered = all.filter((m) => (m.name || '').toLowerCase().includes(kw));
-      return { metas: filtered, degraded: true };
-    }
+    } catch { /* 静态插件无此路径，走索引 */ }
+
+    // 2) 静态搜索索引
+    try {
+      const ids = await this.searchByIndex(type, id, keyword);
+      if (ids && ids.length) {
+        const all = await this.catalog(type, id, null);
+        const byId = new Map(all.map((m) => [m.id, m]));
+        const metas = ids.map((x) => byId.get(x)).filter(Boolean);
+        if (metas.length) return { metas, degraded: true };
+      }
+    } catch { /* 索引不可用，走客户端过滤 */ }
+
+    // 3) 客户端名称过滤
+    const kw = String(keyword || '').trim().toLowerCase();
+    if (!kw) return { metas: [], degraded: true };
+    const all = await this.catalog(type, id, null);
+    const filtered = all.filter((m) => (m.name || '').toLowerCase().includes(kw));
+    return { metas: filtered, degraded: true };
   }
 
   async meta(type, id) {
+    if (this._runtime) return this._runtime.meta(type, id);
     const data = await this._get(this.base + `/meta/${type}/${id}.json`);
     return data.meta;
   }
 
   async stream(type, videoId) {
+    if (this._runtime) return this._runtime.stream(type, videoId);
     const data = await this._get(this.base + `/stream/${type}/${videoId}.json`);
     return data.streams || [];
   }

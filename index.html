@@ -18,62 +18,10 @@
     </a>
   </div>
 
-  <div class="header-center">
-    <input id="searchInput" type="search" placeholder="搜索影视内容…  回车确认" autocomplete="off">
-  </div>
-
   <div class="header-right">
     <span id="addonStatus" class="addon-status">未连接</span>
-
-    <!-- 插件快速切换 -->
-    <div class="switcher" id="addonSwitcher">
-      <button class="switcher-btn" id="addonSwitchBtn" title="切换插件" aria-haspopup="listbox" aria-expanded="false">
-        <span class="switcher-label">插件</span>
-        <span class="caret">▾</span>
-      </button>
-      <div class="switcher-menu" id="addonSwitchMenu" role="listbox"></div>
-    </div>
-
-    <button class="icon-btn" id="settingsBtn" title="设置" aria-haspopup="dialog">⚙</button>
   </div>
 </header>
-
-<!-- 设置面板遮罩：点击空白处关闭 -->
-<div id="settingsOverlay" class="settings-overlay"></div>
-
-<!-- 设置面板 -->
-<aside id="settingsPanel" class="settings-panel" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
-  <div class="settings-head">
-    <h2 id="settingsTitle">设置</h2>
-    <button class="icon-btn" id="settingsCloseBtn" title="关闭设置" aria-label="关闭设置">✕</button>
-  </div>
-
-  <div class="settings-body">
-    <!-- 插件管理 -->
-    <section class="settings-block">
-      <h3>插件管理</h3>
-      <div id="addonList" class="addon-list"></div>
-
-      <div class="addon-add">
-        <input id="addonUrlInput" type="text" placeholder="粘贴插件 manifest.json 地址…">
-        <button class="btn primary" id="addonAddBtn">添加</button>
-      </div>
-      <p class="hint">支持任意 Stremio 插件（HTTP transport）。地址可以是 manifest.json 本身，也可以是它所在的目录。</p>
-    </section>
-
-    <hr>
-
-    <!-- 当前插件配置 -->
-    <section class="settings-block">
-      <h3>插件配置 <span id="configScopeName" class="scope-tag"></span></h3>
-      <div id="configForm"></div>
-    </section>
-
-    <hr>
-
-    <button class="btn ghost full" id="clearDataBtn">清除本地观看记录</button>
-  </div>
-</aside>
 
 <main id="app">
   <!-- 首页 -->
@@ -84,8 +32,39 @@
     <div id="catalogSections"></div>
   </section>
 
-  <!-- 搜索结果 -->
-  <section id="searchResults" style="display:none"></section>
+  <!-- 搜索页（由底部 tab 进入，是真正的页面而非浮层） -->
+  <section id="searchPage" style="display:none">
+    <form id="searchForm" class="search-form">
+      <input id="searchInput" type="search" placeholder="搜索影视内容…" autocomplete="off">
+      <button class="btn primary" type="submit">搜索</button>
+    </form>
+    <div id="searchResults"></div>
+  </section>
+
+  <!-- 插件页：管理、切换、弹窗添加 -->
+  <section id="pluginsPage" style="display:none">
+    <div class="page-head">
+      <h1>插件</h1>
+      <button class="btn primary" id="addonAddBtn">添加插件</button>
+    </div>
+    <div class="page-body">
+      <div id="addonList" class="addon-list"></div>
+      <p class="hint">点击插件条目即可切换；当前启用的插件会高亮显示。</p>
+    </div>
+  </section>
+
+  <!-- 设置页 -->
+  <section id="settingsPage" style="display:none">
+    <div class="page-head"><h1>设置</h1></div>
+    <div class="page-body">
+      <section class="settings-block">
+        <h3>插件配置 <span id="configScopeName" class="scope-tag"></span></h3>
+        <div id="configForm"></div>
+      </section>
+      <hr>
+      <button class="btn ghost" id="clearDataBtn">清除本地观看记录</button>
+    </div>
+  </section>
 
   <!-- 详情页 -->
   <section id="detail" style="display:none">
@@ -126,6 +105,33 @@
     </aside>
   </section>
 </main>
+
+<!-- 添加插件弹窗：多行表单，一行一个插件地址 -->
+<div id="addonModal" class="modal-overlay" role="presentation">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="addonModalTitle">
+    <div class="modal-head">
+      <h2 id="addonModalTitle">添加插件</h2>
+      <button class="icon-btn" id="addonModalClose" title="关闭" aria-label="关闭">✕</button>
+    </div>
+    <div class="modal-body">
+      <label class="field-label" for="addonUrls">插件地址（每行一个）</label>
+      <textarea id="addonUrls" rows="6" spellcheck="false" placeholder="https://example.com/manifest.json&#10;https://example.org/plugins/demo/"></textarea>
+      <p class="hint">可一次粘贴多个地址，每行一个；也可以是 manifest.json 所在的目录地址。</p>
+    </div>
+    <div class="modal-foot">
+      <button class="btn ghost" id="addonModalCancel">取消</button>
+      <button class="btn primary" id="addonModalSubmit">添加</button>
+    </div>
+  </div>
+</div>
+
+<!-- 底部 tab 栏（iOS 玻璃样式；宽屏时移到左侧）；点击切换真实页面 -->
+<nav id="tabbar" class="tabbar" role="tablist" aria-label="主导航">
+  <button class="tab-item active" id="tabHome" role="tab" aria-selected="true"><span class="tab-label">首页</span></button>
+  <button class="tab-item" id="tabSearch" role="tab" aria-selected="false"><span class="tab-label">搜索</span></button>
+  <button class="tab-item" id="tabPlugins" role="tab" aria-selected="false"><span class="tab-label">插件</span></button>
+  <button class="tab-item" id="tabSettings" role="tab" aria-selected="false"><span class="tab-label">设置</span></button>
+</nav>
 
 <div id="loading" class="loading-overlay"><div class="spinner"></div></div>
 <div id="toast" class="toast"></div>

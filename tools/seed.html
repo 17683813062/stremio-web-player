@@ -1,0 +1,16 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>seed</title></head>
+<body>
+<script>
+  // 仅用于本地测试：写入一个插件配置后跳回壳子首页
+  const url = 'https://17683813062.github.io/movie-hub/demo/manifest.json';
+  localStorage.setItem('swp.addons', JSON.stringify([{
+    id: 'org.example.staticmovie', url, name: '静态影视示例', version: '1.0.0', addedAt: Date.now(),
+  }]));
+  localStorage.setItem('swp.activeAddon', JSON.stringify('org.example.staticmovie'));
+  localStorage.setItem('swp.addonUrl', JSON.stringify(url));
+  location.replace('/#view=home');
+</script>
+</body>
+</html>

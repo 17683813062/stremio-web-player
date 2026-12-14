@@ -88,18 +88,26 @@ export class Player {
     this.currentStream = null;
     this.subtitleTracks = [];
     this._activeSubtitleUrl = null;
+    /** 续播跳转的令牌：每次 load/destroy 自增，避免旧监听器把旧进度写进新视频 */
+    this._seekToken = 0;
     this._onTimeUpdate = this._onTimeUpdate.bind(this);
     this._onEnded = this._onEnded.bind(this);
   }
 
   destroy() {
+    this._seekToken++;
     this.video.removeEventListener('timeupdate', this._onTimeUpdate);
     this.video.removeEventListener('ended', this._onEnded);
     this._teardownHls();
     this._teardownYt();
     this._clearSubtitleTracks();
+    // 先显式暂停并静音，否则部分浏览器在卸载 src 后仍会残留声音
+    try { this.video.pause(); } catch { /* ignore */ }
+    this.video.muted = true;
     this.video.removeAttribute('src');
-    this.video.load();
+    // 清掉 <source> 子节点（部分浏览器优先使用它）
+    while (this.video.firstChild) this.video.removeChild(this.video.firstChild);
+    try { this.video.load(); } catch { /* ignore */ }
   }
 
   _teardownHls() {
@@ -134,6 +142,7 @@ export class Player {
    * @param {number} opts.startTime 续播位置（秒）
    */
   async load(stream, { startTime = 0 } = {}) {
+    this._seekToken++;
     this.currentStream = stream;
     this._teardownHls();
     this._teardownYt();
@@ -171,11 +180,7 @@ export class Player {
       this.video.src = url;
       this.video.load();
       this._bindMediaEvents();
-      if (startTime > 0) {
-        this.video.addEventListener('loadedmetadata', () => {
-          this.video.currentTime = Math.min(startTime, this.video.duration || startTime);
-        }, { once: true });
-      }
+      this._seekTo(startTime);
       this.onStateChange({ kind: 'ready', mode: 'direct', stream });
       return;
     }
@@ -185,13 +190,18 @@ export class Player {
       this.video.src = url;
       this.video.load();
       this._bindMediaEvents();
+      this._seekTo(startTime);
       this.onStateChange({ kind: 'ready', mode: 'native-hls', stream });
       return;
     }
 
     try {
       const Hls = await ensureHls();
-      this.hls = new Hls({ enableWorker: true });
+      this.hls = new Hls({
+        enableWorker: true,
+        // hls.js 在清单解析后就会从该位置起播，比 video.currentTime 更早生效
+        startPosition: startTime > 0 ? startTime : -1,
+      });
       this.hls.loadSource(url);
       this.hls.attachMedia(this.video);
       this.hls.on(Hls.Events.ERROR, (_evt, data) => {
@@ -205,6 +215,7 @@ export class Player {
         }
       });
       this._bindMediaEvents();
+      this._seekTo(startTime);
       this.onStateChange({ kind: 'ready', mode: 'hls.js', stream });
     } catch (err) {
       this.onStateChange({ kind: 'error', message: err.message });
@@ -222,6 +233,33 @@ export class Player {
                 allowfullscreen></iframe>
       </div>`;
     this.onStateChange({ kind: 'ready', mode: 'youtube', stream });
+  }
+
+  /**
+   * 在媒体元数据就绪后跳到续播位置。
+   * 直链、原生 HLS、hls.js 三条路径都走这里；令牌保证切源/离开页面后旧跳转不会生效。
+   */
+  _seekTo(seconds) {
+    if (!(seconds > 0)) return;
+    const token = this._seekToken;
+    const apply = () => {
+      if (token !== this._seekToken) return;
+      const duration = this.video.duration;
+      const target = isFinite(duration) && duration > 0
+        ? Math.min(seconds, Math.max(0, duration - 1))
+        : seconds;
+      try { this.video.currentTime = target; } catch { /* 尚未可跳转 */ }
+      this.onStateChange({
+        kind: 'time',
+        currentTime: this.video.currentTime,
+        duration: duration || 0,
+      });
+    };
+    if (this.video.readyState >= 1) {
+      apply();
+    } else {
+      this.video.addEventListener('loadedmetadata', apply, { once: true });
+    }
   }
 
   _bindMediaEvents() {
