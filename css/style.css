@@ -682,6 +682,9 @@ body.no-scroll { overflow: hidden; }
   #header { margin-left: var(--side-w); }
   #app { margin-left: var(--side-w); }
 
+  /* 宽屏 tab 在左侧，底部不再需要给 tab 栏留白 */
+  #app { padding-bottom: 28px; }
+
   /* 弹窗与提示让位，避免被左侧栏遮住 */
   .toast { left: calc(50% + var(--side-w) / 2); }
   .loading-overlay { left: var(--side-w); }
