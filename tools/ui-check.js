@@ -272,6 +272,128 @@ async function main() {
   check('宽屏无横向溢出', !rail.overflow);
   await shot('ui-rail');
 
+  console.log('\n=== 8. 顶部不再有蓝色播放图标 ===');
+  await setViewport(390, 844);
+  await sleep(600);
+  const brand = await evalJs(`(() => {
+    const mark = document.querySelector('.brand-mark');
+    const brand = document.querySelector('.brand');
+    const btns = [...document.querySelectorAll('#header button')];
+    return {
+      mark: !!mark,
+      brandText: brand ? brand.textContent.trim() : '',
+      headerButtons: btns.map(b => b.textContent.trim()),
+      playIcons: btns.filter(b => b.textContent.includes('▶')).length,
+    };
+  })()`);
+  check('头部没有 brand-mark 播放图标', !brand.mark);
+  check('头部按钮里没有播放三角', brand.playIcons === 0, `buttons=${JSON.stringify(brand.headerButtons)}`);
+  check('品牌文字仍在', brand.brandText.includes('影视中心'), brand.brandText);
+
+  console.log('\n=== 9. 详情页 / 播放页隐藏底部 Tab 栏 ===');
+  await evalJs(`location.hash = '#view=detail&type=movie&id=${encodeURIComponent(firstId)}'`);
+  await sleep(1500);
+  const tabHidden = await evalJs(`(() => {
+    const bar = document.querySelector('.tabbar');
+    const cs = getComputedStyle(bar);
+    return {
+      cls: document.body.className,
+      opacity: cs.opacity,
+      pointerEvents: cs.pointerEvents,
+      visible: bar.getBoundingClientRect().height > 0 && cs.opacity !== '0',
+    };
+  })()`);
+  check('详情页给 body 加了 hide-tabbar', /hide-tabbar/.test(tabHidden.cls), tabHidden.cls);
+  check('详情页 Tab 栏不可见', !tabHidden.visible, `opacity=${tabHidden.opacity}`);
+  check('详情页 Tab 栏不可点', tabHidden.pointerEvents === 'none', tabHidden.pointerEvents);
+
+  // 回首页后 Tab 栏要恢复
+  await evalJs(`location.hash = '#view=home'`);
+  await sleep(1200);
+  const tabBack = await evalJs(`(() => {
+    const cs = getComputedStyle(document.querySelector('.tabbar'));
+    return { opacity: cs.opacity, pe: cs.pointerEvents, cls: document.body.className };
+  })()`);
+  check('回到首页 Tab 栏恢复显示', tabBack.opacity !== '0' && tabBack.pe !== 'none', `opacity=${tabBack.opacity} pe=${tabBack.pe}`);
+
+  console.log('\n=== 10. 壳子不内置任何插件 ===');
+  const noBuiltin = await evalJs(`(async () => {
+    const srcs = [...document.querySelectorAll('script[src]')].map(s => s.getAttribute('src'));
+    const texts = await Promise.all(srcs.map(s => fetch(s).then(r => r.text()).catch(() => '')));
+    const html = await fetch(location.pathname).then(r => r.text()).catch(() => '');
+    const all = texts.join('\\n') + '\\n' + html;
+    // 壳子里出现的 manifest.json 地址只能是给用户照着抄的占位示例
+    const urls = all.match(/https?:\\/\\/[^\\s"'<>)]*manifest\\.json/g) || [];
+    return {
+      runtimeInShell: /runtime\\//.test(srcs.join(' ')),
+      urls: [...new Set(urls)],
+      hasKnownPluginHost: /movie-hub|juzitv87|jennyhow/.test(all),
+    };
+  })()`);
+  check('壳子不含任何插件运行时目录', !noBuiltin.runtimeInShell);
+  check('壳子源码里不含任何已知插件站点', !noBuiltin.hasKnownPluginHost);
+  check('壳子源码里没有真实插件地址（只有示例占位）',
+    noBuiltin.urls.every((u) => /^https?:\/\/example\.(com|org)\//.test(u)),
+    JSON.stringify(noBuiltin.urls));
+
+  // 清空插件后应显示空状态，而不是自己塞一个示例插件进去
+  await evalJs(`(() => {
+    localStorage.removeItem('swp.addons');
+    localStorage.removeItem('swp.activeAddon');
+    localStorage.removeItem('swp.addonUrl');
+  })()`);
+  await send('Page.reload');
+  await sleep(2500);
+  const emptyState = await evalJs(`(() => ({
+    cards: document.querySelectorAll('.card[data-id]').length,
+    empty: (document.querySelector('.empty-state')?.innerText || '').slice(0, 60),
+    status: document.getElementById('addonStatus')?.textContent || '',
+  }))()`);
+  check('清空插件后不自动加载任何插件', emptyState.cards === 0, `cards=${emptyState.cards}`);
+  check('清空插件后显示空状态引导', /还没有添加插件/.test(emptyState.empty), emptyState.empty);
+
+  console.log('\n=== 11. 封面按需加载（不一次性拉上百张） ===');
+  await evalJs(`(() => {
+    const url = ${JSON.stringify(PLUGIN_URL)};
+    localStorage.setItem('swp.addons', JSON.stringify([{ id: url, url, name: '测试插件', version: '1.0.0', addedAt: Date.now() }]));
+    localStorage.setItem('swp.activeAddon', JSON.stringify(url));
+  })()`);
+  await send('Page.reload');
+  await sleep(3000);
+  for (let i = 0; i < 40; i++) {
+    if ((await evalJs('document.querySelectorAll(".card[data-id]").length')) > 0) break;
+    await sleep(500);
+  }
+  await sleep(1500);
+  const lazy = await evalJs(`(async () => {
+    const imgs = [...document.querySelectorAll('.card img.poster-img')];
+    const heroImgs = [...document.querySelectorAll('.hero-bg, .hero-art')];
+    const res = performance.getEntriesByType('resource').filter(r => r.initiatorType === 'img');
+    const appSrc = await fetch('js/app.js').then(r => r.text()).catch(() => '');
+    return {
+      total: imgs.length,
+      heroTotal: heroImgs.length,
+      pending: imgs.filter(i => i.hasAttribute('data-src')).length,
+      loaded: imgs.filter(i => i.classList.contains('loaded')).length,
+      realSrc: imgs.filter(i => !i.hasAttribute('data-src') && (i.getAttribute('src') || '').startsWith('http')).length,
+      placeholderOnly: imgs.filter(i => (i.getAttribute('src') || '').startsWith('data:image/gif')).length,
+      imgRequests: res.length,
+      hasObserver: appSrc.includes('IntersectionObserver') && appSrc.includes('data-src'),
+    };
+  })()`);
+  check('壳子用 IntersectionObserver 做按需加载', lazy.hasObserver);
+  // 允许的首屏图片数 = 卡片 + 轮播大图 + 少量余量（logo 等）
+  check('图片请求数不超过首屏需要的量（没有超额预取）',
+    lazy.imgRequests <= lazy.total + lazy.heroTotal + 3,
+    `请求=${lazy.imgRequests} 卡片=${lazy.total} 轮播=${lazy.heroTotal}`);
+  if (lazy.total > 40) {
+    check('卡片很多时只请求视口附近的封面', lazy.imgRequests < lazy.total * 0.4,
+      `请求=${lazy.imgRequests} / 卡片=${lazy.total}`);
+  }
+  check('视口内的封面已真实加载', lazy.realSrc > 0, `真实地址=${lazy.realSrc} 已显示=${lazy.loaded}`);
+  check('占位图不会被误判为已加载', lazy.loaded <= lazy.realSrc, `loaded=${lazy.loaded} real=${lazy.realSrc}`);
+  check('未下载的封面用占位图占位', lazy.placeholderOnly === lazy.pending, `占位=${lazy.placeholderOnly} 待下载=${lazy.pending}`);
+
   console.log(`\n通过 ${pass} 项，失败 ${fail} 项`);
   console.log('截图目录:', OUT);
   if (fail) process.exitCode = 1;

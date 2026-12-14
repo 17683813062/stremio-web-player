@@ -88,6 +88,104 @@ function imgUrl(v) {
   return '';
 }
 
+/* ==================== 封面加速 ==================== */
+
+/**
+ * 提前与封面 CDN 建立连接。
+ * 站点封面大多在同一个 CDN 上（实测单张要 3~45 秒），
+ * 提前完成 DNS + TLS 握手能让首屏封面快上好几秒。
+ */
+const preconnected = new Set();
+
+function preconnectImages(urls) {
+  urls.forEach((u) => {
+    if (!u) return;
+    let origin;
+    try {
+      origin = new URL(u, location.href).origin;
+    } catch {
+      return;
+    }
+    if (!origin || origin === location.origin || preconnected.has(origin)) return;
+    preconnected.add(origin);
+
+    const link = document.createElement('link');
+    link.rel = 'preconnect';
+    link.href = origin;
+    // 不要设 crossOrigin：封面 <img> 没有 crossorigin 属性，
+    // 设了反而会另开一条 CORS 连接池，图片请求用不上，浪费一次 TLS 握手。
+    document.head.appendChild(link);
+
+    // dns-prefetch 兜底（部分浏览器不认 preconnect 的 crossOrigin）
+    const dns = document.createElement('link');
+    dns.rel = 'dns-prefetch';
+    dns.href = origin;
+    document.head.appendChild(dns);
+  });
+}
+
+/** 收集一批条目的封面地址，做预连接 */
+function preconnectFor(metas) {
+  preconnectImages((metas || []).slice(0, 8).map(posterOf));
+}
+
+/* ==================== 封面按需加载 ==================== */
+/**
+ * 首页一次会渲染上百张封面（11 个目录 × 20 条）。若一次性全部下载，
+ * 浏览器每域名只有 6 条并发连接，最后几张要等几十秒才出现。
+ * 这里改成 data-src + IntersectionObserver：只有滚动到视口附近的卡片才真正开始下载，
+ * 首屏依然立即加载（第一行直接给 src），观感不变但排队大幅缩短。
+ */
+
+/** 1×1 透明 GIF，占位用，避免出现破图图标 */
+const BLANK_IMG = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
+let posterObserver = null;
+
+function getPosterObserver() {
+  if (posterObserver) return posterObserver;
+  if (typeof IntersectionObserver === 'undefined') return null;
+  posterObserver = new IntersectionObserver((entries) => {
+    entries.forEach((entry) => {
+      if (!entry.isIntersecting) return;
+      loadPosterImg(entry.target);
+      posterObserver.unobserve(entry.target);
+    });
+  }, { rootMargin: '600px 0px' });
+  return posterObserver;
+}
+
+/** 给 <img> 填上真实地址，浏览器随即开始下载 */
+function loadPosterImg(img) {
+  if (!img) return;
+  const url = img.getAttribute('data-src');
+  if (!url) return;
+  img.removeAttribute('data-src');
+  img.setAttribute('src', url);
+}
+
+/** 把容器内所有待加载的图片挂上观察者 */
+function observePosters(root) {
+  const scope = root || document;
+  const imgs = scope.querySelectorAll('img[data-src]');
+  if (!imgs.length) return;
+  const io = getPosterObserver();
+  if (!io) { imgs.forEach(loadPosterImg); return; }
+  imgs.forEach((img) => io.observe(img));
+}
+
+/**
+ * 图片真正解码完成时调用。
+ * 占位图（1×1 透明 GIF）也会触发 onload，所以要按 naturalWidth 过滤，
+ * 否则骨架屏会被误判成「已加载」而提前消失。
+ */
+function markImgLoaded(img) {
+  if (!img || !img.naturalWidth || img.naturalWidth <= 1) return;
+  img.classList.add('loaded');
+  const wrap = img.parentNode;
+  if (wrap && wrap.classList && wrap.classList.contains('sk')) wrap.classList.remove('sk');
+}
+
 /* ==================== 初始化 ==================== */
 
 async function boot() {
@@ -137,7 +235,7 @@ async function boot() {
 function cacheDom() {
   const ids = [
     'app', 'header', 'searchInput', 'searchForm', 'loading',
-    'home', 'detail', 'player', 'toast', 'heroSection', 'catalogSections', 'homeSpinner',
+    'home', 'detail', 'player', 'toast', 'heroSection', 'catalogSections', 'catalogSkeleton', 'homeSpinner',
     'searchResults', 'detailContent', 'video', 'iframeHost', 'playerTitle',
     'playerMeta', 'streamList', 'subtitleList', 'episodeList', 'backBtn',
     'playerBody', 'playBtn', 'progressBar', 'timeLabel', 'qualityBadge',
@@ -455,6 +553,7 @@ function renderNoAddon() {
   el.heroSection.innerHTML = '';
   el.resumeBanner.style.display = 'none';
   el.favRow.style.display = 'none';
+  if (el.catalogSkeleton) el.catalogSkeleton.innerHTML = '';
   el.catalogSections.innerHTML = `
     <div class="empty-state">
       <h2>还没有添加插件</h2>
@@ -540,24 +639,32 @@ async function buildHome() {
   const catalogs = state.manifest.catalogs || [];
   const sections = [];
 
+  // 切换插件时清掉旧的目录行
+  clearCatalogRows();
+
   // 加载中：显示加载图标 + 骨架屏
   el.homeSpinner.hidden = false;
-  el.catalogSections.innerHTML = skeletonRows(catalogs.length || 2);
+  el.catalogSkeleton.innerHTML = skeletonRows(catalogs.length || 2);
 
-  for (const cat of catalogs) {
+  // 并行拉取所有目录：谁先回来先渲染，不用等最慢的那个
+  const tasks = catalogs.map(async (cat, i) => {
     try {
       // 静态插件一次返回全量，这里只取首页 PAGE_SIZE 条，其余由"加载更多"按需展开
       const metas = await state.client.catalog(cat.type, cat.id);
-      sections.push({ cat, metas, shown: Math.min(PAGE_SIZE, metas.length) });
+      sections[i] = { cat, metas, shown: Math.min(PAGE_SIZE, metas.length) };
+      // 拿到封面地址后立刻预连接 CDN，让首屏封面少等几个 TLS 往返
+      preconnectFor(metas);
     } catch (err) {
-      sections.push({ cat, metas: [], shown: 0, error: err.message });
+      sections[i] = { cat, metas: [], shown: 0, error: err.message };
     }
     // 渐进渲染：每个目录到位就更新一次，不用等全部加载完
     state.sections = sections.slice();
     renderCatalogSections(state.sections);
-  }
+  });
+  await Promise.all(tasks);
 
   el.homeSpinner.hidden = true;
+  el.catalogSkeleton.innerHTML = '';
   state.sections = sections;
   renderHome();
 }
@@ -590,6 +697,8 @@ let carouselTimer = null;
 let carouselIndex = 0;
 /** 轮播自动播放的恢复函数（页面重新可见时调用） */
 let carouselRestart = null;
+/** 当前轮播的条目指纹：相同则不重建，避免打断图片下载 */
+let heroKey = '';
 
 function stopCarousel() {
   if (carouselTimer) {
@@ -623,8 +732,18 @@ function renderHero(sections) {
 
   if (!items.length) {
     el.heroSection.innerHTML = '';
+    heroKey = '';
     return;
   }
+
+  // 同一批条目不重复重建轮播：重建会打断正在下载的大图
+  const key = items.map((m) => `${m.type}:${m.id}`).join('|');
+  if (key === heroKey) {
+    bindCarousel(items);
+    return;
+  }
+  heroKey = key;
+  preconnectFor(items);
 
   el.heroSection.innerHTML = `
     <div class="carousel" id="heroCarousel">
@@ -634,16 +753,23 @@ function renderHero(sections) {
           const poster = posterOf(m);
           // 有横版大图就整幅铺满；只有竖版海报时改成「模糊底图 + 竖版海报」
           const useWide = !!bg && bg !== poster;
+          // 第一张立即下载，其余等轮播切过去再下载，避免 8 张大图一起抢带宽
+          const eager = i === 0;
+          const attrs = (s) => (eager
+            ? `src="${s}" loading="eager" fetchpriority="high"`
+            : `src="${BLANK_IMG}" data-src="${s}" loading="lazy"`);
+          const bgSrc = escapeHtml(bg);
+          const posterSrc = escapeHtml(poster);
           const art = useWide
-            ? `<img class="hero-bg" src="${escapeHtml(bg)}" alt=""
-                    loading="${i === 0 ? 'eager' : 'lazy'}" decoding="async"
-                    onload="this.classList.add('loaded')" onerror="this.style.display='none'">`
-            : `<img class="hero-bg hero-bg-blur" src="${escapeHtml(poster)}" alt="" aria-hidden="true"
-                    loading="lazy" decoding="async"
-                    onload="this.classList.add('loaded')" onerror="this.style.display='none'">
-               <img class="hero-art" src="${escapeHtml(poster)}" alt=""
-                    loading="${i === 0 ? 'eager' : 'lazy'}" decoding="async"
-                    onload="this.classList.add('loaded')" onerror="this.style.display='none'">`;
+            ? `<img class="hero-bg" ${attrs(bgSrc)} alt=""
+                    decoding="async"
+                    onload="if(this.naturalWidth>1)this.classList.add('loaded')" onerror="this.style.display='none'">`
+            : `<img class="hero-bg hero-bg-blur" ${attrs(posterSrc)} alt="" aria-hidden="true"
+                    decoding="async"
+                    onload="if(this.naturalWidth>1)this.classList.add('loaded')" onerror="this.style.display='none'">
+               <img class="hero-art" ${attrs(posterSrc)} alt=""
+                    decoding="async"
+                    onload="if(this.naturalWidth>1)this.classList.add('loaded')" onerror="this.style.display='none'">`;
           return `
           <div class="carousel-slide">
             <div class="hero${useWide ? '' : ' hero-portrait'}">
@@ -681,12 +807,19 @@ function bindCarousel(items) {
     carouselIndex = (i + slides.length) % slides.length;
     track.style.transform = `translateX(-${carouselIndex * 100}%)`;
     dots.forEach((d, k) => d.classList.toggle('active', k === carouselIndex));
+    // 切过去的这一张马上把图拉起来，不等观察者
+    const slide = slides[carouselIndex];
+    if (slide) slide.querySelectorAll('img[data-src]').forEach(loadPosterImg);
     if (manual) restart();
   };
 
+  // 轮播里的图也交给观察者
+  observePosters(root);
+
   // 图片命中缓存时可能不触发 onload，这里补一次状态同步，避免封面一直透明
+  // 注意 naturalWidth 要 >1：占位图本身就是 1×1
   root.querySelectorAll('img.hero-bg, img.hero-art').forEach((img) => {
-    if (img.complete && img.naturalWidth > 0 && !img.classList.contains('loaded')) {
+    if (img.complete && img.naturalWidth > 1 && !img.classList.contains('loaded')) {
       img.classList.add('loaded');
     }
   });
@@ -748,30 +881,102 @@ function renderHome() {
   reapplyGridColumns();
 }
 
-/** 目录区块：每类先显示 PAGE_SIZE 条 */
-function renderCatalogSections(sections) {
-  el.catalogSections.innerHTML = sections.map((s, i) => `
-    <section class="row" data-sec="${i}">
-      <div class="row-head">
-        <h2 class="row-title">${escapeHtml(s.cat.name || s.cat.id)}</h2>
-        <span class="row-count">${s.metas.length} 部</span>
-      </div>
-      ${s.error
-        ? `<div class="row-error">加载失败：${escapeHtml(s.error)}</div>`
-        : `<div class="grid">${s.metas.slice(0, s.shown).map(metaCard).join('')}</div>
-           ${s.shown < s.metas.length
-             ? `<button class="btn ghost load-more" data-more="${i}">加载更多（还有 ${s.metas.length - s.shown} 部）</button>`
-             : ''}`}
-    </section>`).join('');
+/* ---------- 目录区块：增量渲染，绝不重建已有行 ---------- */
+/**
+ * 为什么必须增量：
+ * 封面大多来自站点 CDN（实测单张 3~45 秒），如果每次有目录加载完就整段
+ * innerHTML 重建，所有已经在下载的封面会被打断重传 —— 目录越多越慢。
+ * 这里按 key 缓存每一行，只在内容真的变了（加载更多 / 出错）时才动它。
+ */
+const catalogRows = new Map();
 
-  bindMetaCards(el.catalogSections);
-  el.catalogSections.querySelectorAll('[data-more]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const i = parseInt(btn.dataset.more, 10);
-      const sec = state.sections[i];
-      sec.shown = Math.min(sec.shown + PAGE_SIZE, sec.metas.length);
-      renderCatalogSections(state.sections);
-    });
+function clearCatalogRows() {
+  catalogRows.clear();
+}
+
+function sectionKey(cat) {
+  return `${cat.type}/${cat.id}`;
+}
+
+/** 一行目录的内部 HTML */
+function sectionInner(s, i) {
+  return `
+    <div class="row-head">
+      <h2 class="row-title">${escapeHtml(s.cat.name || s.cat.id)}</h2>
+      <span class="row-count">${s.metas.length} 部</span>
+    </div>
+    ${s.error
+      ? `<div class="row-error">加载失败：${escapeHtml(s.error)}</div>`
+      : `<div class="grid">${s.metas.slice(0, s.shown).map((m, k) => metaCard(m, i === 0 && k < 12)).join('')}</div>
+         ${s.shown < s.metas.length
+           ? `<button class="btn ghost load-more" data-more="${i}">加载更多（还有 ${s.metas.length - s.shown} 部）</button>`
+           : ''}`}`;
+}
+
+/** 目录区块：只新增/更新变化的行，其余 DOM 原样保留（图片不会重新下载） */
+function renderCatalogSections(sections) {
+  const container = el.catalogSections;
+
+  sections.forEach((s, i) => {
+    if (!s) return;
+    const key = sectionKey(s.cat);
+    const row = catalogRows.get(key);
+
+    if (!row) {
+      const node = document.createElement('section');
+      node.className = 'row';
+      node.dataset.sec = String(i);
+      node.innerHTML = sectionInner(s, i);
+      catalogRows.set(key, { node, shown: s.shown, count: s.metas.length, error: s.error || '' });
+      container.appendChild(node);
+      bindRow(node, i);
+      return;
+    }
+
+    // 内容有变化才重建这一行（重建只影响这一行，不影响其他行）
+    if (row.shown !== s.shown || row.count !== s.metas.length || row.error !== (s.error || '')) {
+      row.node.innerHTML = sectionInner(s, i);
+      row.shown = s.shown;
+      row.count = s.metas.length;
+      row.error = s.error || '';
+      bindRow(row.node, i);
+    }
+  });
+
+  // 顺序校正：目录是并行加载的，回来顺序不固定，这里把每行放回它该在的位置。
+  // 移动 DOM 节点不会打断已经在下载的图片。
+  const ordered = sections.filter(Boolean).map((s) => catalogRows.get(sectionKey(s.cat))?.node).filter(Boolean);
+  ordered.forEach((node, idx) => {
+    if (container.children[idx] !== node) {
+      container.insertBefore(node, container.children[idx] || null);
+    }
+  });
+}
+
+/** 绑定一行的卡片与「加载更多」按钮 */
+function bindRow(node, i) {
+  bindMetaCards(node);
+
+  const btn = node.querySelector('[data-more]');
+  if (!btn) return;
+  btn.addEventListener('click', () => {
+    const sec = state.sections[i];
+    if (!sec) return;
+    const from = sec.shown;
+    sec.shown = Math.min(sec.shown + PAGE_SIZE, sec.metas.length);
+    // 追加而不是重建：已加载的封面保持原样
+    const grid = node.querySelector('.grid');
+    if (grid) {
+      grid.insertAdjacentHTML('beforeend',
+        sec.metas.slice(from, sec.shown).map((m) => metaCard(m, false)).join(''));
+      bindMetaCards(grid);
+    }
+    const more = sec.metas.length - sec.shown;
+    if (more > 0) {
+      btn.textContent = `加载更多（还有 ${more} 部）`;
+    } else {
+      btn.remove();
+    }
   });
 }
 
@@ -785,67 +990,96 @@ function renderSideRows() {
     .sort((a, b) => (b[1].updatedAt || 0) - (a[1].updatedAt || 0))
     .slice(0, 8);
 
-  if (prog.length) {
-    el.resumeBanner.style.display = '';
-    el.resumeBanner.innerHTML = `
-      <h2 class="row-title">继续观看</h2>
-      <div class="grid">${prog.map(([key, v]) => `
-        <article class="card resume" data-type="${escapeHtml(v.type)}" data-id="${escapeHtml(v.id)}" data-vid="${escapeHtml(v.videoId || v.id)}">
-          <div class="poster-wrap sk">
-            <img class="poster-img" src="${escapeHtml(imgUrl(v.poster))}" alt="" loading="lazy" decoding="async"
-                 onload="this.classList.add('loaded');this.parentNode.classList.remove('sk');"
-                 onerror="this.remove();this.parentNode.classList.remove('sk');">
-            <div class="progress-bar"><i style="width:${Math.min(100, (v.currentTime / v.duration) * 100)}%"></i></div>
-          </div>
-          <div class="card-body">
-            <h3>${escapeHtml(v.title || v.id)}</h3>
-            <p>看到 ${fmtTime(v.currentTime)}</p>
-          </div>
-        </article>`).join('')}</div>`;
-    bindMetaCards(el.resumeBanner);
-  } else {
-    el.resumeBanner.style.display = 'none';
+  // 内容没变就别重画：重画会打断正在下载的封面
+  const progKey = prog.map(([k, v]) => `${k}@${Math.floor(v.currentTime)}`).join('|');
+  if (progKey !== resumeKey) {
+    resumeKey = progKey;
+    if (prog.length) {
+      el.resumeBanner.style.display = '';
+      el.resumeBanner.innerHTML = `
+        <h2 class="row-title">继续观看</h2>
+        <div class="grid">${prog.map(([key, v]) => `
+          <article class="card resume" data-type="${escapeHtml(v.type)}" data-id="${escapeHtml(v.id)}" data-vid="${escapeHtml(v.videoId || v.id)}">
+            <div class="poster-wrap sk">
+              <img class="poster-img" src="${BLANK_IMG}" data-src="${escapeHtml(imgUrl(v.poster))}" alt="" loading="lazy" decoding="async"
+                   onload="if(this.naturalWidth>1){this.classList.add('loaded');this.parentNode.classList.remove('sk');}"
+                   onerror="this.remove();this.parentNode.classList.remove('sk');">
+              <div class="progress-bar"><i style="width:${Math.min(100, (v.currentTime / v.duration) * 100)}%"></i></div>
+            </div>
+            <div class="card-body">
+              <h3>${escapeHtml(v.title || v.id)}</h3>
+              <p>看到 ${fmtTime(v.currentTime)}</p>
+            </div>
+          </article>`).join('')}</div>`;
+      bindMetaCards(el.resumeBanner);
+    } else {
+      el.resumeBanner.style.display = 'none';
+    }
   }
 
   // 收藏
   const favs = store.favorites.getAll();
-  if (favs.length) {
-    el.favRow.style.display = '';
-    el.favRow.innerHTML = `
-      <h2 class="row-title">我的收藏</h2>
-      <div class="grid">${favs.map((f) => `
-        <article class="card" data-type="${escapeHtml(f.type)}" data-id="${escapeHtml(f.id)}">
-          <div class="poster-wrap sk">
-            <img class="poster-img" src="${escapeHtml(imgUrl(f.poster))}" alt="" loading="lazy" decoding="async"
-                 onload="this.classList.add('loaded');this.parentNode.classList.remove('sk');"
-                 onerror="this.remove();this.parentNode.classList.remove('sk');">
-            <button class="fav-btn active" data-fav="1" title="取消收藏">★</button>
-          </div>
-          <div class="card-body"><h3>${escapeHtml(f.name || '')}</h3></div>
-        </article>`).join('')}</div>`;
-    bindMetaCards(el.favRow);
-  } else {
-    el.favRow.style.display = 'none';
+  const favKey = favs.map((f) => `${f.type}:${f.id}`).join('|');
+  if (favKey !== favsKey) {
+    favsKey = favKey;
+    if (favs.length) {
+      el.favRow.style.display = '';
+      el.favRow.innerHTML = `
+        <h2 class="row-title">我的收藏</h2>
+        <div class="grid">${favs.map((f) => `
+          <article class="card" data-type="${escapeHtml(f.type)}" data-id="${escapeHtml(f.id)}">
+            <div class="poster-wrap sk">
+              <img class="poster-img" src="${BLANK_IMG}" data-src="${escapeHtml(imgUrl(f.poster))}" alt="" loading="lazy" decoding="async"
+                   onload="if(this.naturalWidth>1){this.classList.add('loaded');this.parentNode.classList.remove('sk');}"
+                   onerror="this.remove();this.parentNode.classList.remove('sk');">
+              <button class="fav-btn active" data-fav="1" title="取消收藏">★</button>
+            </div>
+            <div class="card-body"><h3>${escapeHtml(f.name || '')}</h3></div>
+          </article>`).join('')}</div>`;
+      bindMetaCards(el.favRow);
+    } else {
+      el.favRow.style.display = 'none';
+    }
   }
 }
 
-function metaCard(meta) {
+/** 继续观看 / 收藏 的内容指纹：内容没变就不重画（避免打断封面下载） */
+let resumeKey = '';
+let favsKey = '';
+
+/**
+ * 卡片 HTML。
+ * @param {object} meta 条目
+ * @param {boolean} highPriority 首屏卡片：用 eager + fetchpriority=high，抢占带宽
+ */
+function metaCard(meta, highPriority = false) {
   const p = posterOf(meta);
+  const title = meta.name || meta.id || '';
+  const initial = escapeHtml(title.slice(0, 1));
+  const src = escapeHtml(p);
+  // 第一行（首屏）直接给 src 并提高优先级；其余行用 data-src，滚动到附近才下载
+  const attrs = highPriority
+    ? `src="${src}" loading="eager" fetchpriority="high"`
+    : `src="${BLANK_IMG}" data-src="${src}" loading="lazy"`;
   return `
     <article class="card" data-type="${escapeHtml(meta.type)}" data-id="${escapeHtml(meta.id)}">
       <div class="poster-wrap${p ? ' sk' : ''}">
-        ${p ? `<img class="poster-img" src="${escapeHtml(p)}" alt="" loading="lazy" decoding="async"
-                   onload="this.classList.add('loaded');this.parentNode.classList.remove('sk');"
-                   onerror="this.remove();this.parentNode.classList.remove('sk');">` : '<div class="poster-fallback"></div>'}
+        ${p ? `<img class="poster-img" ${attrs} alt="" decoding="async"
+                   onload="if(this.naturalWidth>1){this.classList.add('loaded');this.parentNode.classList.remove('sk');}"
+                   onerror="this.remove();this.parentNode.classList.remove('sk');">`
+              : `<div class="poster-fallback">${initial}</div>`}
       </div>
       <div class="card-body">
-        <h3>${escapeHtml(meta.name || meta.id)}</h3>
+        <h3>${escapeHtml(title)}</h3>
         <p>${escapeHtml(meta.releaseInfo || meta.type || '')}</p>
       </div>
     </article>`;
 }
 
 function bindMetaCards(root) {
+  // 新插入的卡片交给观察者：滚动到附近才下载封面
+  observePosters(root);
+
   // 普通卡片进详情页；「继续观看」卡片直接带着保存的分集与进度进播放页
   root.querySelectorAll('.card:not(.resume)').forEach((card) => {
     card.addEventListener('click', (e) => {
@@ -1427,6 +1661,8 @@ function route() {
 
   // 详情页沉浸式：隐藏头部（返回用详情内悬浮键）
   document.body.classList.toggle('hide-header', view === 'detail');
+  // 详情页 / 播放页隐藏底部 Tab 栏，避免遮挡内容
+  document.body.classList.toggle('hide-tabbar', view === 'detail' || view === 'player');
   updateTabs(view);
 
   if (view === 'home') {

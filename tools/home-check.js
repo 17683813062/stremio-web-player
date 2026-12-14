@@ -143,7 +143,7 @@ async function main() {
     const wantSide = w >= 640;
     const ok = wantSide
       ? (info.dir === 'column' && info.railW === (w >= 1024 ? 84 : 64) && info.appML === `${w >= 1024 ? 84 : 64}px`)
-      : (info.dir === 'row' && info.railH === 64 && info.appML === '0px');
+      : (info.dir === 'row' && info.railH === 68 && info.appML === '0px');
     check(`${name} ${w}x${h} → ${wantSide ? '左侧竖栏' : '底部横栏'}`, ok, JSON.stringify(info));
     check(`${name} 无横向溢出`, !info.overflow);
     // 胶囊 + 毛玻璃：圆角要大、带 backdrop blur
@@ -194,6 +194,15 @@ async function main() {
   console.log('\n=== 2.5 手机端轮播封面 + 凸透选中态 ===');
   await setViewport(390, 844);
   await sleep(1200);
+  // 封面来自站点 CDN，可能很慢：轮询等它真正加载完再断言
+  for (let i = 0; i < 40; i++) {
+    const ready = await evalJs(`(() => {
+      const a = document.querySelector('.hero-art');
+      return !!(a && a.complete && a.naturalWidth > 0 && a.classList.contains('loaded'));
+    })()`);
+    if (ready) break;
+    await sleep(500);
+  }
   const mob = await evalJs(`(() => {
     const art = document.querySelector('.hero-art');
     const bg = document.querySelector('.hero-bg');
@@ -230,9 +239,18 @@ async function main() {
   console.log('\n=== 3. 封面懒加载 ===');
   const lazy = await evalJs(`(() => {
     const imgs = [...document.querySelectorAll('.card img.poster-img')];
+    const firstRow = [...document.querySelectorAll('#catalogSections .row:first-child .card img.poster-img')];
+    const otherRows = imgs.filter(i => !firstRow.includes(i));
     return {
       total: imgs.length,
       lazy: imgs.filter(i => i.getAttribute('loading') === 'lazy').length,
+      eager: imgs.filter(i => i.getAttribute('loading') === 'eager').length,
+      highPrio: imgs.filter(i => i.getAttribute('fetchpriority') === 'high').length,
+      firstRowEager: firstRow.filter(i => i.getAttribute('loading') === 'eager').length,
+      firstRowTotal: firstRow.length,
+      othersLazy: otherRows.filter(i => i.getAttribute('loading') === 'lazy').length,
+      othersTotal: otherRows.length,
+      dataSrc: imgs.filter(i => i.hasAttribute('data-src')).length,
       decoding: imgs.filter(i => i.getAttribute('decoding') === 'async').length,
       loaded: imgs.filter(i => i.classList.contains('loaded')).length,
       pending: imgs.filter(i => !i.classList.contains('loaded')).length,
@@ -241,11 +259,22 @@ async function main() {
     };
   })()`);
   check('列表封面数量 > 0', lazy.total > 0, `total=${lazy.total}`);
-  check('全部标记 loading=lazy', lazy.lazy === lazy.total, `${lazy.lazy}/${lazy.total}`);
+  check('首屏封面用 eager + fetchpriority=high 抢优先级',
+    lazy.firstRowTotal === 0 || (lazy.firstRowEager === Math.min(12, lazy.firstRowTotal) && lazy.highPrio === lazy.firstRowEager),
+    `首屏 ${lazy.firstRowEager}/${lazy.firstRowTotal} eager, high=${lazy.highPrio}`);
+  check('其余行封面标记 loading=lazy',
+    lazy.othersTotal === 0 || lazy.othersLazy === lazy.othersTotal,
+    `${lazy.othersLazy}/${lazy.othersTotal}`);
+  check('其余行封面用 data-src 延迟下载', lazy.total <= 12 || lazy.dataSrc > 0, `待下载=${lazy.dataSrc}`);
   check('全部标记 decoding=async', lazy.decoding === lazy.total, `${lazy.decoding}/${lazy.total}`);
   check('图片加载完成后淡入', lazy.loaded > 0, `loaded=${lazy.loaded}`);
   check('已加载的图片移除了骨架占位', lazy.mismatch === 0, `错配=${lazy.mismatch}`);
-  check('未进入视口的图片保持骨架占位（懒加载生效）', lazy.pending > 0, `待加载=${lazy.pending}`);
+  // 卡片少的时候全部都在视口内，这条断言不适用
+  if (lazy.total > 12) {
+    check('未进入视口的图片保持骨架占位（懒加载生效）', lazy.pending > 0, `待加载=${lazy.pending}`);
+  } else {
+    check('卡片较少时全部进入视口（跳过懒加载断言）', lazy.pending === 0, `total=${lazy.total}`);
+  }
 
   console.log('\n=== 4. 骨架屏 / 加载图标 ===');
   const skel = await evalJs(`(() => {
@@ -307,11 +336,11 @@ async function main() {
   for (let i = 0; i < 24; i++) {
     const s = await evalJs(`(() => {
       const sp = document.getElementById('homeSpinner');
-      const skLine = document.querySelector('#catalogSections .sk-line');
+      const skLine = document.querySelector('#catalogSkeleton .sk-line, #catalogSections .sk-line');
       const spn = document.querySelector('.spinner');
       return {
         spinnerVisible: sp ? !sp.hidden : false,
-        skLines: document.querySelectorAll('#catalogSections .sk-line').length,
+        skLines: document.querySelectorAll('#catalogSkeleton .sk-line, #catalogSections .sk-line').length,
         skAnim: skLine ? getComputedStyle(skLine).animationName : '',
         spinAnim: spn ? getComputedStyle(spn).animationName : '',
       };
@@ -340,7 +369,7 @@ async function main() {
   }
   const done = await evalJs(`(() => ({
     spinnerHidden: document.getElementById('homeSpinner').hidden,
-    skLines: document.querySelectorAll('#catalogSections .sk-line').length,
+    skLines: document.querySelectorAll('#catalogSkeleton .sk-line, #catalogSections .sk-line').length,
     cards: document.querySelectorAll('#catalogSections .card').length,
   }))()`);
   check('加载结束后加载图标隐藏', done.spinnerHidden === true);

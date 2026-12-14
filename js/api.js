@@ -71,15 +71,15 @@ export class AddonClient {
     const data = await this._get(this.manifestUrl);
     this._manifest = data;
 
-    // 运行时插件：manifest 声明 x-runtime 时，把数据请求委托给浏览器内适配器。
-    // 这样 catalog/meta/stream 在浏览器里实时生成，无需后端服务器，也无需预先全量拉取。
+    // 运行时插件：manifest 声明 x-runtime 时，把数据请求委托给「插件自带的适配器模块」。
+    // 适配器代码随插件一起发布（x-runtime-url），壳子里不含任何插件代码，
+    // 所以换任何插件都不需要改壳子。适配器需导出 createRuntime(manifest, base)。
     if (data && data['x-runtime']) {
       try {
-        const { matchRuntime } = await import('./runtime/juzitv87.js');
-        const RuntimeClass = matchRuntime(data);
-        if (RuntimeClass) this._runtime = new RuntimeClass(data, this.base);
+        this._runtime = await this._loadRuntime(data);
       } catch (e) {
         console.warn('[addon] 运行时适配器加载失败:', e);
+        throw new Error(`插件运行时加载失败：${e.message || e}`);
       }
     }
 
@@ -92,6 +92,27 @@ export class AddonClient {
     }
     this.config = cfg;
     return data;
+  }
+
+  /**
+   * 动态加载插件自带的运行时适配器。
+   * x-runtime-url 可以是绝对地址，也可以是相对插件目录的相对路径。
+   * 跨源动态 import 要求对方返回 Access-Control-Allow-Origin，
+   * GitHub Pages 托管的 .js 默认带 CORS *，可直接用。
+   */
+  async _loadRuntime(manifest) {
+    const spec = manifest['x-runtime-url'];
+    if (!spec) throw new Error('manifest 缺少 x-runtime-url');
+    const url = /^https?:\/\//i.test(spec)
+      ? spec
+      : new URL(spec.replace(/^\/+/, ''), this.base + '/').href;
+
+    const mod = await import(/* @vite-ignore */ url);
+    const factory = mod.createRuntime || mod.default;
+    if (typeof factory !== 'function') {
+      throw new Error('运行时模块没有导出 createRuntime');
+    }
+    return factory(manifest, this.base);
   }
 
   /** 插件是否声明了某资源，以及它覆盖的 type */
