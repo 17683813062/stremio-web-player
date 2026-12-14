@@ -579,6 +579,13 @@ function bindCarousel(items) {
     if (manual) restart();
   };
 
+  // 图片命中缓存时可能不触发 onload，这里补一次状态同步，避免封面一直透明
+  root.querySelectorAll('img.hero-bg, img.hero-art').forEach((img) => {
+    if (img.complete && img.naturalWidth > 0 && !img.classList.contains('loaded')) {
+      img.classList.add('loaded');
+    }
+  });
+
   const restart = () => {
     stopCarousel();
     if (slides.length < 2) return;
