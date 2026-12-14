@@ -75,7 +75,11 @@
 | 换插件 | 「插件」页点条目即可切换任意插件 |
 | **Tab 栏** | iOS 玻璃拟态导航栏：首页 / 搜索 / 插件 / 设置，四个都是独立页面（hash 路由），无图标 |
 | **插件弹窗添加** | 「添加插件」弹窗 + 多行文本框，一行一个地址，支持批量添加 |
-| **宽屏适配** | 屏幕 ≥1024px 时 Tab 栏自动移到左侧竖排（纯 CSS `@media`，随窗口实时切换，无需刷新） |
+| **顶部轮播图** | 首页顶部多图轮播：自动播放、左右按钮、指示点、触摸滑动；只有竖版封面时自动降级为「模糊底图 + 竖版海报」 |
+| **骨架屏** | 首页加载目录时显示骨架卡片 + 旋转加载图标，骨架动效为**透明度呼吸**（不做背景位移） |
+| **封面懒加载** | 列表封面 `loading="lazy" + decoding="async"`，到位后淡入，未到位时是骨架占位 |
+| **滚动归位** | 进入详情 / 播放页自动回到顶部（hash 路由不会自动滚动） |
+| **宽屏适配** | 屏幕 ≥640px 时 Tab 栏自动移到左侧竖排（纯 CSS `@media`，随窗口实时切换，无需刷新）；≥1024px 用完整尺寸侧栏 |
 | **沉浸详情** | 影视详情页隐藏顶栏，改为左上角玻璃悬浮返回键 |
 | **选集排序** | 详情页与播放页选集均支持正序 / 倒序一键切换（偏好本地持久保存） |
 
@@ -87,12 +91,17 @@
 /* 默认：底部横向玻璃 tab 栏 */
 .tabbar { position: fixed; left: 0; right: 0; bottom: 0; height: var(--tabbar-h); }
 
-/* ≥1024px：变成左侧竖排栏，主内容整体右移让位 */
-@media (min-width: 1024px) {
+/* ≥640px：变成左侧竖排栏，主内容整体右移让位（手机横屏 667~932px 也能触发） */
+@media (min-width: 640px) {
   .tabbar { left: 0; right: auto; top: 0; bottom: 0; width: var(--side-w); flex-direction: column; }
   #header, #app { margin-left: var(--side-w); }
 }
+
+/* ≥1024px：侧栏用完整尺寸（84px / tab 66px） */
+@media (min-width: 1024px) { :root { --side-w: 84px; --side-item-h: 66px; } }
 ```
+
+矮视口（手机横屏，高度 ≤460px）还会再压缩一档：横幅 240px、隐藏简介、tab 高 44px。
 
 `tools/pages-check.js` 会用无头 Chrome 在多个宽度下逐页截图验证：
 改视口宽度（不刷新页面）后布局能立即在「底部横排 ↔ 左侧竖排」之间切换。
@@ -118,6 +127,7 @@ node tools/verify_client.js      # 端到端：连插件、读目录、验搜索
 node tools/verify_addons.js      # 插件管理 / 弹窗 / Tab 页面结构自检（59 项）
 node tools/test_subtitles.js     # 单元：SRT→VTT 转换的 16 项边界情况
 node tools/pages-check.js        # 宽窄屏多页面布局实测（无头 Chrome 截图 + 探针）
+node tools/home-check.js         # 首页实测：断点 / 轮播 / 骨架屏 / 懒加载 / 滚动归零（37 项）
 ```
 
 `verify_client.js` 会真实请求插件线上接口，覆盖 URL 编码、搜索降级、meta 解析、播放源解析、字幕下载、视频源 Range 请求。
@@ -174,6 +184,7 @@ web-player/
     ├── verify_search_client.js # 搜索降级验证
     ├── test_subtitles.js # 字幕转换单元测试
     ├── pages-check.js  # 宽窄屏多页面布局实测（无头 Chrome）
+    ├── home-check.js   # 首页实测：断点/轮播/骨架屏/懒加载/滚动归零
     ├── wide-check.js   # 视口宽度切换实测
     └── seed.html       # 测试用：写入插件配置后跳回首页
 ```

@@ -120,6 +120,12 @@ async function boot() {
       saveProgress(true);
       state.player.pause();
     }
+    // 页面不可见时停掉轮播计时，回来再继续
+    if (document.hidden) {
+      stopCarousel();
+    } else if (state.view === 'home' && carouselRestart) {
+      carouselRestart();
+    }
   });
   window.addEventListener('pagehide', () => saveProgress(true));
 }
@@ -127,7 +133,7 @@ async function boot() {
 function cacheDom() {
   const ids = [
     'app', 'header', 'searchInput', 'searchForm', 'loading',
-    'home', 'detail', 'player', 'toast', 'heroSection', 'catalogSections',
+    'home', 'detail', 'player', 'toast', 'heroSection', 'catalogSections', 'homeSpinner',
     'searchResults', 'detailContent', 'video', 'iframeHost', 'playerTitle',
     'playerMeta', 'streamList', 'subtitleList', 'episodeList', 'backBtn',
     'playerBody', 'playBtn', 'progressBar', 'timeLabel', 'qualityBadge',
@@ -429,6 +435,10 @@ async function buildHome() {
   const catalogs = state.manifest.catalogs || [];
   const sections = [];
 
+  // 加载中：显示加载图标 + 骨架屏
+  el.homeSpinner.hidden = false;
+  el.catalogSections.innerHTML = skeletonRows(catalogs.length || 2);
+
   for (const cat of catalogs) {
     try {
       // 静态插件一次返回全量，这里只取首页 PAGE_SIZE 条，其余由"加载更多"按需展开
@@ -437,9 +447,182 @@ async function buildHome() {
     } catch (err) {
       sections.push({ cat, metas: [], shown: 0, error: err.message });
     }
+    // 渐进渲染：每个目录到位就更新一次，不用等全部加载完
+    state.sections = sections.slice();
+    renderCatalogSections(state.sections);
   }
+
+  el.homeSpinner.hidden = true;
   state.sections = sections;
   renderHome();
+}
+
+/* ==================== 骨架屏 ==================== */
+
+/** 生成骨架占位：行数 = 目录数，每行 6 张卡片占位 */
+function skeletonRows(rowCount = 2) {
+  return Array.from({ length: rowCount }, () => `
+    <section class="row">
+      <div class="row-head">
+        <div class="sk sk-line" style="width:118px"></div>
+      </div>
+      <div class="grid">
+        ${Array.from({ length: 6 }, () => `
+          <div class="card">
+            <div class="sk sk-poster"></div>
+            <div class="card-body">
+              <div class="sk sk-line" style="width:82%"></div>
+              <div class="sk sk-line sm" style="width:46%;margin-top:8px"></div>
+            </div>
+          </div>`).join('')}
+      </div>
+    </section>`).join('');
+}
+
+/* ==================== 顶部轮播图 ==================== */
+
+let carouselTimer = null;
+let carouselIndex = 0;
+/** 轮播自动播放的恢复函数（页面重新可见时调用） */
+let carouselRestart = null;
+
+function stopCarousel() {
+  if (carouselTimer) {
+    clearInterval(carouselTimer);
+    carouselTimer = null;
+  }
+}
+
+/** 轮播用的候选条目：所有目录里带封面的前 N 条 */
+function carouselItems(sections) {
+  const seen = new Set();
+  const out = [];
+  for (const s of sections) {
+    for (const m of s.metas || []) {
+      const key = `${m.type}:${m.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (!posterOf(m)) continue;
+      out.push(m);
+      if (out.length >= 8) return out;
+    }
+  }
+  return out;
+}
+
+function renderHero(sections) {
+  const items = carouselItems(sections);
+  stopCarousel();
+  carouselRestart = null;
+  carouselIndex = 0;
+
+  if (!items.length) {
+    el.heroSection.innerHTML = '';
+    return;
+  }
+
+  el.heroSection.innerHTML = `
+    <div class="carousel" id="heroCarousel">
+      <div class="carousel-track" id="carouselTrack">
+        ${items.map((m, i) => {
+          const bg = imgUrl(m.background) || '';
+          const poster = posterOf(m);
+          // 有横版大图就整幅铺满；只有竖版海报时改成「模糊底图 + 竖版海报」
+          const useWide = !!bg && bg !== poster;
+          const art = useWide
+            ? `<img class="hero-bg" src="${escapeHtml(bg)}" alt=""
+                    loading="${i === 0 ? 'eager' : 'lazy'}" decoding="async"
+                    onload="this.classList.add('loaded')" onerror="this.style.display='none'">`
+            : `<img class="hero-bg hero-bg-blur" src="${escapeHtml(poster)}" alt="" aria-hidden="true"
+                    loading="lazy" decoding="async"
+                    onload="this.classList.add('loaded')" onerror="this.style.display='none'">
+               <img class="hero-art" src="${escapeHtml(poster)}" alt=""
+                    loading="${i === 0 ? 'eager' : 'lazy'}" decoding="async"
+                    onload="this.classList.add('loaded')" onerror="this.style.display='none'">`;
+          return `
+          <div class="carousel-slide">
+            <div class="hero${useWide ? '' : ' hero-portrait'}">
+              ${art}
+              <div class="hero-content">
+                <span class="hero-badge">精选推荐</span>
+                <h1>${escapeHtml(m.name || '')}</h1>
+                <p class="hero-desc">${escapeHtml(m.description || m.releaseInfo || '来自 Stremio 插件的影视内容')}</p>
+                <button class="btn primary" data-hero-play="${i}">▶ 立即播放</button>
+              </div>
+            </div>
+          </div>`;
+        }).join('')}
+      </div>
+      ${items.length > 1 ? `
+      <button class="carousel-nav prev" aria-label="上一张">‹</button>
+      <button class="carousel-nav next" aria-label="下一张">›</button>
+      <div class="carousel-dots">
+        ${items.map((m, i) => `<button class="carousel-dot ${i === 0 ? 'active' : ''}" data-dot="${i}" aria-label="第 ${i + 1} 张"></button>`).join('')}
+      </div>` : ''}
+    </div>`;
+
+  bindCarousel(items);
+}
+
+function bindCarousel(items) {
+  const root = el.heroSection.querySelector('#heroCarousel');
+  if (!root) return;
+  const track = root.querySelector('#carouselTrack');
+  const slides = root.querySelectorAll('.carousel-slide');
+  const dots = root.querySelectorAll('.carousel-dot');
+  if (!track || !slides.length) return;
+
+  const go = (i, manual) => {
+    carouselIndex = (i + slides.length) % slides.length;
+    track.style.transform = `translateX(-${carouselIndex * 100}%)`;
+    dots.forEach((d, k) => d.classList.toggle('active', k === carouselIndex));
+    if (manual) restart();
+  };
+
+  const restart = () => {
+    stopCarousel();
+    if (slides.length < 2) return;
+    carouselTimer = setInterval(() => go(carouselIndex + 1), 5000);
+  };
+  carouselRestart = restart;
+
+  const prevBtn = root.querySelector('.carousel-nav.prev');
+  const nextBtn = root.querySelector('.carousel-nav.next');
+  if (prevBtn) prevBtn.addEventListener('click', () => go(carouselIndex - 1, true));
+  if (nextBtn) nextBtn.addEventListener('click', () => go(carouselIndex + 1, true));
+  dots.forEach((d) => d.addEventListener('click', () => go(parseInt(d.dataset.dot, 10), true)));
+
+  root.querySelectorAll('[data-hero-play]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const m = items[parseInt(btn.dataset.heroPlay, 10)];
+      if (m) openDetail(m.type, m.id);
+    });
+  });
+
+  // 触摸左右滑动
+  let startX = 0;
+  let delta = 0;
+  let dragging = false;
+  root.addEventListener('touchstart', (e) => {
+    dragging = true; startX = e.touches[0].clientX; delta = 0;
+    stopCarousel();
+  }, { passive: true });
+  root.addEventListener('touchmove', (e) => {
+    if (!dragging) return;
+    delta = e.touches[0].clientX - startX;
+  }, { passive: true });
+  root.addEventListener('touchend', () => {
+    if (!dragging) return;
+    dragging = false;
+    if (Math.abs(delta) > 45) go(carouselIndex + (delta < 0 ? 1 : -1), true);
+    else restart();
+  });
+
+  // 悬停暂停
+  root.addEventListener('mouseenter', stopCarousel);
+  root.addEventListener('mouseleave', restart);
+
+  restart();
 }
 
 function renderHome() {
@@ -447,24 +630,13 @@ function renderHome() {
   if (!state.client || !state.manifest) return;
   const sections = state.sections || [];
 
-  // Hero：取第一个目录的第一条作为主推
-  const heroItem = sections.flatMap((s) => s.metas)[0];
-  el.heroSection.innerHTML = heroItem ? `
-    <div class="hero" style="--hero-bg:url('${escapeHtml(posterOf(heroItem))}')">
-      <div class="hero-content">
-        <span class="hero-badge">精选推荐</span>
-        <h1>${escapeHtml(heroItem.name || '')}</h1>
-        <p class="hero-desc">${escapeHtml(heroItem.description || heroItem.releaseInfo || '来自 Stremio 插件的影视内容')}</p>
-        <button class="btn primary" id="heroPlayBtn">▶ 立即播放</button>
-      </div>
-    </div>` : '';
+  renderHero(sections);
+  renderCatalogSections(sections);
+  renderSideRows();
+}
 
-  const heroBtn = document.getElementById('heroPlayBtn');
-  if (heroBtn && heroItem) {
-    heroBtn.addEventListener('click', () => openDetail(heroItem.type, heroItem.id));
-  }
-
-  // 目录区块：每类先显示 PAGE_SIZE 条
+/** 目录区块：每类先显示 PAGE_SIZE 条 */
+function renderCatalogSections(sections) {
   el.catalogSections.innerHTML = sections.map((s, i) => `
     <section class="row" data-sec="${i}">
       <div class="row-head">
@@ -485,10 +657,13 @@ function renderHome() {
       const i = parseInt(btn.dataset.more, 10);
       const sec = state.sections[i];
       sec.shown = Math.min(sec.shown + PAGE_SIZE, sec.metas.length);
-      renderHome();
+      renderCatalogSections(state.sections);
     });
   });
+}
 
+/** 继续观看 + 收藏 */
+function renderSideRows() {
   // 继续观看
   const prog = Object.entries(store.progress.getAll())
     // 短片不用固定的 30 秒尾巴，否则 10 秒的样片永远进不了继续观看
@@ -503,8 +678,10 @@ function renderHome() {
       <h2 class="row-title">继续观看</h2>
       <div class="grid">${prog.map(([key, v]) => `
         <article class="card resume" data-type="${escapeHtml(v.type)}" data-id="${escapeHtml(v.id)}" data-vid="${escapeHtml(v.videoId || v.id)}">
-          <div class="poster-wrap">
-            <img src="${escapeHtml(imgUrl(v.poster))}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">
+          <div class="poster-wrap sk">
+            <img class="poster-img" src="${escapeHtml(imgUrl(v.poster))}" alt="" loading="lazy" decoding="async"
+                 onload="this.classList.add('loaded');this.parentNode.classList.remove('sk');"
+                 onerror="this.remove();this.parentNode.classList.remove('sk');">
             <div class="progress-bar"><i style="width:${Math.min(100, (v.currentTime / v.duration) * 100)}%"></i></div>
           </div>
           <div class="card-body">
@@ -525,8 +702,10 @@ function renderHome() {
       <h2 class="row-title">我的收藏</h2>
       <div class="grid">${favs.map((f) => `
         <article class="card" data-type="${escapeHtml(f.type)}" data-id="${escapeHtml(f.id)}">
-          <div class="poster-wrap">
-            <img src="${escapeHtml(imgUrl(f.poster))}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">
+          <div class="poster-wrap sk">
+            <img class="poster-img" src="${escapeHtml(imgUrl(f.poster))}" alt="" loading="lazy" decoding="async"
+                 onload="this.classList.add('loaded');this.parentNode.classList.remove('sk');"
+                 onerror="this.remove();this.parentNode.classList.remove('sk');">
             <button class="fav-btn active" data-fav="1" title="取消收藏">★</button>
           </div>
           <div class="card-body"><h3>${escapeHtml(f.name || '')}</h3></div>
@@ -541,8 +720,10 @@ function metaCard(meta) {
   const p = posterOf(meta);
   return `
     <article class="card" data-type="${escapeHtml(meta.type)}" data-id="${escapeHtml(meta.id)}">
-      <div class="poster-wrap">
-        ${p ? `<img src="${escapeHtml(p)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">` : '<div class="poster-fallback"></div>'}
+      <div class="poster-wrap${p ? ' sk' : ''}">
+        ${p ? `<img class="poster-img" src="${escapeHtml(p)}" alt="" loading="lazy" decoding="async"
+                   onload="this.classList.add('loaded');this.parentNode.classList.remove('sk');"
+                   onerror="this.remove();this.parentNode.classList.remove('sk');">` : '<div class="poster-fallback"></div>'}
         <div class="card-overlay"><span class="play-badge">▶</span></div>
       </div>
       <div class="card-body">
@@ -792,6 +973,9 @@ async function renderDetail(type, id) {
         setHash({ view: 'player', type, id, vid: btn.dataset.vid });
       });
     });
+
+    // 详情内容渲染完成后再校正一次滚动位置（内容变高会顶掉滚动位置）
+    window.scrollTo(0, 0);
   } catch (err) {
     el.detailContent.innerHTML = `
       <div class="empty-state">
@@ -1091,6 +1275,12 @@ function route() {
   const view = qs('view') || 'home';
   const prevView = state.view;
   state.view = view;
+
+  // hash 路由不会自动滚动，切换视图后要手动回到顶部
+  if (prevView !== view) {
+    window.scrollTo(0, 0);
+    if (view !== 'home') stopCarousel();
+  }
 
   // 离开播放视图时必须销毁播放器：仅隐藏容器不会停止 <video>，声音会继续在后台播放
   if (prevView === 'player' && view !== 'player' && state.player) {

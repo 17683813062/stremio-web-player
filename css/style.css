@@ -18,7 +18,9 @@
   --radius: 12px;
   --header-h: 62px;
   --tabbar-h: 64px;
-  --side-w: 84px;
+  /* 左侧竖栏宽度：窄档（手机横屏 / 小平板）更窄，≥1024px 再放宽 */
+  --side-w: 64px;
+  --side-item-h: 52px;
   --glass-bg: rgba(24, 28, 38, 0.62);
   --glass-brd: rgba(255, 255, 255, 0.14);
   --shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
@@ -359,6 +361,9 @@ body.no-scroll { overflow: hidden; }
   box-shadow: 0 4px 16px rgba(0,0,0,.35);
 }
 .poster-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
+/* 懒加载：图片到位后再淡入，之前显示骨架占位 */
+.poster-img { opacity: 0; transition: opacity .38s ease; }
+.poster-img.loaded { opacity: 1; }
 .poster-fallback {
   width: 100%; height: 100%;
   background: linear-gradient(135deg, #1e2534, #2b3446);
@@ -399,20 +404,19 @@ body.no-scroll { overflow: hidden; }
 }
 .card-body p { margin: 3px 0 0; font-size: 11.5px; color: var(--text-faint); }
 
-/* ============ Hero ============ */
+/* ============ Hero / 顶部轮播 ============ */
 
 .hero {
-  position: relative;
+  position: relative; overflow: hidden;
   min-height: 400px;
   display: flex; align-items: flex-end;
   padding: 54px 22px;
   background-image:
-    linear-gradient(to top, var(--bg) 4%, rgba(11,13,18,.72) 46%, rgba(11,13,18,.25) 100%),
-    var(--hero-bg);
+    linear-gradient(to top, var(--bg) 4%, rgba(11,13,18,.72) 46%, rgba(11,13,18,.25) 100%);
   background-size: cover;
   background-position: center 28%;
 }
-.hero-content { max-width: 640px; }
+.hero-content { position: relative; z-index: 2; max-width: 640px; }
 .hero-badge {
   display: inline-block; margin-bottom: 12px; padding: 3px 11px;
   background: rgba(79,140,255,.2); border: 1px solid rgba(79,140,255,.4);
@@ -424,6 +428,105 @@ body.no-scroll { overflow: hidden; }
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
 
+/* ---------- 轮播图 ---------- */
+
+.carousel { position: relative; overflow: hidden; background: var(--bg-elev); }
+.carousel-track {
+  display: flex;
+  transition: transform .48s cubic-bezier(.22, .8, .24, 1);
+  will-change: transform;
+}
+.carousel-slide { position: relative; flex: 0 0 100%; min-width: 100%; }
+.carousel-slide .hero { min-height: 380px; }
+.carousel-slide .hero-content { z-index: 4; }
+/* 渐变遮罩压在底图之上、文字之下 */
+.carousel-slide .hero::after {
+  content: '';
+  position: absolute; inset: 0; z-index: 2;
+  background: linear-gradient(to top, var(--bg) 4%, rgba(11, 13, 18, .72) 46%, rgba(11, 13, 18, .25) 100%);
+  pointer-events: none;
+}
+
+/* 轮播底图：单独用 <img>，方便做懒加载与淡入 */
+.hero-bg {
+  position: absolute; inset: 0; z-index: 1;
+  width: 100%; height: 100%;
+  object-fit: cover; object-position: center 28%;
+  opacity: 0; transition: opacity .5s ease;
+}
+.hero-bg.loaded { opacity: 1; }
+
+/* 只有竖版海报时：模糊铺底 + 右侧竖版海报 */
+.hero-bg-blur { filter: blur(34px) saturate(140%); transform: scale(1.18); }
+.hero-bg-blur.loaded { opacity: .5; }
+.hero-portrait .hero-content { max-width: 58%; }
+.hero-art {
+  position: absolute; z-index: 3; right: 4%; top: 50%;
+  transform: translateY(-50%);
+  height: 76%; width: auto; max-width: 26%;
+  object-fit: contain; border-radius: 12px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, .65);
+  opacity: 0; transition: opacity .5s ease;
+}
+.hero-art.loaded { opacity: 1; }
+
+.carousel-nav {
+  position: absolute; top: 50%; transform: translateY(-50%);
+  z-index: 5;
+  width: 38px; height: 38px; border-radius: 50%;
+  display: grid; place-items: center;
+  background: rgba(10, 12, 18, .5); color: #fff;
+  border: 1px solid rgba(255, 255, 255, .16);
+  -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+  font-size: 20px; line-height: 1; cursor: pointer;
+  opacity: 0; transition: opacity .2s, background .2s;
+}
+.carousel:hover .carousel-nav, .carousel:focus-within .carousel-nav { opacity: 1; }
+.carousel-nav:hover { background: rgba(10, 12, 18, .8); }
+.carousel-nav.prev { left: 16px; }
+.carousel-nav.next { right: 16px; }
+
+.carousel-dots {
+  position: absolute; right: 22px; bottom: 20px; z-index: 5;
+  display: flex; align-items: center; gap: 6px;
+}
+.carousel-dot {
+  width: 8px; height: 8px; padding: 0; border: none; border-radius: 50%;
+  background: rgba(255, 255, 255, .34); cursor: pointer;
+  transition: width .22s ease, background .22s ease;
+}
+.carousel-dot.active { width: 22px; border-radius: 4px; background: #fff; }
+
+/* ============ 骨架屏 / 加载指示 ============ */
+/* 动效只做透明度呼吸，不用背景位移（shimmer） */
+
+.sk {
+  background: var(--bg-elev-2);
+  animation: skeleton-pulse 1.5s ease-in-out infinite;
+}
+@keyframes skeleton-pulse {
+  0%, 100% { opacity: .42; }
+  50% { opacity: .92; }
+}
+.sk-line { height: 13px; border-radius: 6px; }
+.sk-line.sm { height: 10px; }
+.sk-poster { width: 100%; aspect-ratio: 2 / 3; border-radius: var(--radius); }
+
+.home-spinner {
+  display: flex; align-items: center; gap: 10px;
+  padding: 16px 22px 2px;
+  color: var(--text-faint); font-size: 13px;
+}
+.home-spinner[hidden] { display: none; }
+.spinner {
+  width: 18px; height: 18px; flex-shrink: 0;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, .16);
+  border-top-color: var(--accent);
+  animation: spin .75s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
 /* ============ 详情页 ============ */
 
 .detail-hero {
@@ -431,6 +534,7 @@ body.no-scroll { overflow: hidden; }
   min-height: 420px;
   display: flex; align-items: flex-end;
   padding: 50px 22px;
+  background-image: var(--bg);
   background-size: cover; background-position: center 25%;
 }
 .detail-overlay {
@@ -657,32 +761,39 @@ body.no-scroll { overflow: hidden; }
   #player { padding: 12px; }
   .episodes { padding: 22px 12px; }
   .detail-back { top: 12px; left: 12px; }
+  /* 窄屏放不下竖版海报，只留模糊底图 */
+  .hero-art { display: none; }
+  .hero-portrait .hero-content { max-width: 100%; }
+  .carousel h1 { font-size: 26px; }
+  .carousel-nav { display: none; }
 }
 
 /* ============ 宽屏：Tab 栏移到左侧竖排 ============ */
-@media (min-width: 1024px) {
+/* 640px 起就切左侧竖栏：手机横屏（667~932px）、小平板竖屏都能触发，
+   不再需要 1024px 这么高的门槛 */
+@media (min-width: 640px) {
   /* tab 栏变左侧固定竖栏 */
   .tabbar {
     left: 0; right: auto; top: 0; bottom: 0;
     width: var(--side-w); height: auto;
-    padding: 16px 0; padding-bottom: 16px;
+    padding: 14px 0; padding-bottom: 14px;
     flex-direction: column; justify-content: flex-start; gap: 6px;
     border-top: none; border-right: 1px solid var(--glass-brd);
     box-shadow: 6px 0 28px rgba(0,0,0,.34);
   }
   .tab-item {
-    flex: none; width: 100%; height: 66px;
-    border-radius: 14px; gap: 5px;
+    flex: none; width: 100%; height: var(--side-item-h);
+    border-radius: 12px; gap: 4px;
   }
   .tab-item:hover { background: rgba(255,255,255,.05); }
   .tab-item.active { background: rgba(79,140,255,.12); }
-  .tab-item .tab-label { font-size: 12px; }
+  .tab-item .tab-label { font-size: 11.5px; }
 
   /* 主内容、头部给左侧栏让位 */
   #header { margin-left: var(--side-w); }
   #app { margin-left: var(--side-w); }
 
-  /* 宽屏 tab 在左侧，底部不再需要给 tab 栏留白 */
+  /* tab 在左侧，底部不再需要给 tab 栏留白 */
   #app { padding-bottom: 28px; }
 
   /* 弹窗与提示让位，避免被左侧栏遮住 */
@@ -691,4 +802,32 @@ body.no-scroll { overflow: hidden; }
 
   /* 宽屏详情不隐藏头部的左移已由上面处理；隐藏头部时详情内容也需左移 */
   body.hide-header #app { margin-left: var(--side-w); }
+
+  /* 侧栏模式下可用宽度变窄，标题与横幅收一档 */
+  .hero h1 { font-size: 30px; }
+  .hero { min-height: 320px; }
+  .carousel-slide .hero { min-height: 320px; }
+}
+
+/* 矮视口（手机横屏）：横幅压扁，简介收起 */
+@media (max-height: 460px) {
+  .hero, .carousel-slide .hero { min-height: 240px; padding: 26px 22px; }
+  .hero h1 { font-size: 24px; margin-bottom: 6px; }
+  .hero-desc { display: none; }
+  .hero-badge { margin-bottom: 6px; }
+  .hero-art { height: 84%; }
+}
+
+/* ≥1024px：侧栏用完整尺寸 */
+@media (min-width: 1024px) {
+  :root { --side-w: 84px; --side-item-h: 66px; }
+  .tab-item { border-radius: 14px; gap: 5px; }
+  .tab-item .tab-label { font-size: 12px; }
+}
+
+/* 手机横屏：高度很矮，侧栏再压缩一档，保证 4 个 tab 竖排也放得下 */
+@media (min-width: 640px) and (max-height: 460px) {
+  .tabbar { padding: 8px 0; gap: 2px; }
+  .tab-item { height: 44px; gap: 2px; }
+  .tab-item .tab-label { font-size: 11px; }
 }
