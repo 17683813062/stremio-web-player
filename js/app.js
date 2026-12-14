@@ -31,6 +31,10 @@ const state = {
   addonList: [],
   /** 选集顺序：asc 正序 / desc 倒序（持久化到 localStorage） */
   epOrder: localStorage.getItem('swp.epOrder') === 'desc' ? 'desc' : 'asc',
+  /** 详情页的来源列表：返回时回到这个列表，而不是播放页 */
+  detailFrom: '',
+  /** 双指捏合设定的列表列数（0 = 自动；只在本次会话生效，不持久化） */
+  gridCols: 0,
 };
 
 const el = {};
@@ -178,7 +182,7 @@ function bindEvents() {
 
   el.backBtn.addEventListener('click', () => {
     if (state.view === 'player') {
-      setHash({ view: 'detail', type: state.currentMeta?.type, id: state.currentMeta?.id });
+      goDetail(state.currentMeta?.type, state.currentMeta?.id);
     } else {
       setHash({ view: 'home' });
     }
@@ -189,6 +193,107 @@ function bindEvents() {
     ['swp.progress', 'swp.recent', 'swp.favorites'].forEach((k) => localStorage.removeItem(k));
     toast('已清除本地观看记录');
     location.reload();
+  });
+
+  // 双指捏合调整列表每行数量
+  bindPinchToColumns();
+}
+
+/* ==================== 双指捏合调整列表列数（不持久化） ==================== */
+
+const GRID_MIN_COLS = 2;
+const GRID_MAX_COLS = 6;
+let pinchState = null;
+/** 捏合时的视口宽度：宽度变化过大说明转屏/改窗口了，要恢复自适应 */
+let pinchViewportW = 0;
+
+/** 两指之间的距离 */
+function touchDistance(touches) {
+  const dx = touches[0].clientX - touches[1].clientX;
+  const dy = touches[0].clientY - touches[1].clientY;
+  return Math.hypot(dx, dy);
+}
+
+/** 列表当前的列数（读实际计算样式） */
+function gridColumnCount(grid) {
+  const tpl = getComputedStyle(grid).gridTemplateColumns;
+  return Math.max(1, tpl.split(' ').filter(Boolean).length);
+}
+
+/** 页面上所有影视列表容器 */
+function gridScopes() {
+  return [el.catalogSections, el.resumeBanner, el.favRow, el.searchResults].filter(Boolean);
+}
+
+/** 把列数应用到所有列表 */
+function applyGridColumns(cols) {
+  state.gridCols = cols;
+  gridScopes().forEach((scope) => {
+    scope.querySelectorAll('.grid').forEach((g) => {
+      g.classList.add('cols-fixed');
+      g.style.setProperty('--cols', String(cols));
+    });
+  });
+}
+
+/** 恢复成自适应列数 */
+function resetGridColumns() {
+  state.gridCols = 0;
+  gridScopes().forEach((scope) => {
+    scope.querySelectorAll('.grid').forEach((g) => {
+      g.classList.remove('cols-fixed');
+      g.style.removeProperty('--cols');
+    });
+  });
+}
+
+/** 列表重绘后把捏合出来的列数再套回去（只在本次会话有效） */
+function reapplyGridColumns() {
+  if (!state.gridCols) return;
+  const cols = state.gridCols;
+  state.gridCols = 0;
+  applyGridColumns(cols);
+}
+
+function bindPinchToColumns() {
+  document.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 2) { pinchState = null; return; }
+    const target = e.target;
+    const grid = target && target.closest ? target.closest('.grid') : null;
+    if (!grid) { pinchState = null; return; }
+    pinchState = {
+      startDist: touchDistance(e.touches),
+      startCols: gridColumnCount(grid),
+    };
+  }, { passive: true });
+
+  document.addEventListener('touchmove', (e) => {
+    if (!pinchState || e.touches.length !== 2) return;
+    const dist = touchDistance(e.touches);
+    if (!pinchState.startDist) return;
+    // 阻止浏览器自身的页面缩放，由我们自己控制列数
+    if (e.cancelable) e.preventDefault();
+    const scale = dist / pinchState.startDist;
+    const cols = Math.min(GRID_MAX_COLS, Math.max(GRID_MIN_COLS, Math.round(pinchState.startCols * scale)));
+    if (cols !== state.gridCols) {
+      pinchViewportW = window.innerWidth;
+      applyGridColumns(cols);
+    }
+  }, { passive: false });
+
+  const endPinch = (e) => {
+    if (!e.touches || e.touches.length < 2) pinchState = null;
+  };
+  document.addEventListener('touchend', endPinch, { passive: true });
+  document.addEventListener('touchcancel', endPinch, { passive: true });
+
+  // 视口宽度变化（转屏 / 改窗口）时把固定列数撤掉，恢复自适应
+  window.addEventListener('resize', () => {
+    if (!state.gridCols) return;
+    if (!pinchViewportW) { resetGridColumns(); return; }
+    if (Math.abs(window.innerWidth - pinchViewportW) < 80) return;
+    resetGridColumns();
+    pinchViewportW = 0;
   });
 }
 
@@ -640,6 +745,7 @@ function renderHome() {
   renderHero(sections);
   renderCatalogSections(sections);
   renderSideRows();
+  reapplyGridColumns();
 }
 
 /** 目录区块：每类先显示 PAGE_SIZE 条 */
@@ -731,7 +837,6 @@ function metaCard(meta) {
         ${p ? `<img class="poster-img" src="${escapeHtml(p)}" alt="" loading="lazy" decoding="async"
                    onload="this.classList.add('loaded');this.parentNode.classList.remove('sk');"
                    onerror="this.remove();this.parentNode.classList.remove('sk');">` : '<div class="poster-fallback"></div>'}
-        <div class="card-overlay"><span class="play-badge">▶</span></div>
       </div>
       <div class="card-body">
         <h3>${escapeHtml(meta.name || meta.id)}</h3>
@@ -842,6 +947,7 @@ async function renderSearch(keyword) {
              : ''}`
         : '<div class="empty-state"><h2>没有找到相关内容</h2><p>换个关键词试试。</p></div>'}`;
     bindMetaCards(el.searchResults);
+    reapplyGridColumns();
     const btn = el.searchResults.querySelector('[data-more-search]');
     if (btn) {
       btn.addEventListener('click', () => {
@@ -855,8 +961,23 @@ async function renderSearch(keyword) {
 
 /* ==================== 详情页 ==================== */
 
-async function openDetail(type, id) {
+/** 当前所在列表页的 hash：详情页返回时回这里，而不是播放页 */
+function listOriginHash() {
+  if (state.view === 'search') {
+    const q = state.searchQuery || qs('q') || '';
+    return q ? `#view=search&q=${encodeURIComponent(q)}` : '#view=search';
+  }
+  return '#view=home';
+}
+
+/** 统一进入详情页的入口，顺带记住来源列表 */
+function goDetail(type, id) {
+  state.detailFrom = listOriginHash();
   setHash({ view: 'detail', type, id });
+}
+
+async function openDetail(type, id) {
+  goDetail(type, id);
 }
 
 /** 按当前偏好返回选集顺序（副本，不改原数组） */
@@ -899,7 +1020,6 @@ async function renderDetail(type, id) {
     state.currentMeta = meta;
     store.recent.push({ id: meta.id, type: meta.type || type, name: meta.name, poster: posterOf(meta) });
 
-    const bg = imgUrl(meta.background) || imgUrl(meta.poster) || '';
     const prog = store.progress.get(type, id);
     const isFav = store.favorites.has(type, id);
 
@@ -907,7 +1027,7 @@ async function renderDetail(type, id) {
     const isSeries = (meta.type || type) === 'series' || videos.length > 0;
 
     el.detailContent.innerHTML = `
-      <div class="detail-hero" ${bg ? `style="--bg:url('${escapeHtml(bg)}')"` : ''}>
+      <div class="detail-hero">
         <div class="detail-overlay"></div>
         <button class="detail-back" id="detailBackBtn" title="返回" aria-label="返回">←</button>
         <div class="detail-inner">
@@ -946,12 +1066,14 @@ async function renderDetail(type, id) {
         </section>` : ''}
     `;
 
-    // 悬浮返回键（头部在详情页隐藏）
+    // 悬浮返回键（头部在详情页隐藏）：回到来源列表，而不是播放页
     const backBtn = document.getElementById('detailBackBtn');
     if (backBtn) {
       backBtn.addEventListener('click', () => {
-        if (history.length > 1) history.back();
-        else setHash({ view: 'home' });
+        const from = state.detailFrom || '#view=home';
+        // 用 replaceState 覆盖当前详情记录，浏览器后退不会再退回详情页
+        history.replaceState(null, '', from);
+        route();
       });
     }
 

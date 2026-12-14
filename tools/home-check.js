@@ -143,13 +143,14 @@ async function main() {
     const wantSide = w >= 640;
     const ok = wantSide
       ? (info.dir === 'column' && info.railW === (w >= 1024 ? 84 : 64) && info.appML === `${w >= 1024 ? 84 : 64}px`)
-      : (info.dir === 'row' && info.railH === 60 && info.appML === '0px');
+      : (info.dir === 'row' && info.railH === 64 && info.appML === '0px');
     check(`${name} ${w}x${h} → ${wantSide ? '左侧竖栏' : '底部横栏'}`, ok, JSON.stringify(info));
     check(`${name} 无横向溢出`, !info.overflow);
     // 胶囊 + 毛玻璃：圆角要大、带 backdrop blur
     check(`${name} Tab 栏为胶囊圆角`, info.radius >= 20, `radius=${info.radius}`);
     check(`${name} Tab 栏带毛玻璃模糊`, /blur/.test(info.blur), info.blur);
     check(`${name} Tab 项为胶囊/透镜圆角`, info.itemRadius >= 18, `radius=${info.itemRadius}`);
+    check(`${name} Tab 项为圆形透镜`, info.itemRadius >= 20, `radius=${info.itemRadius}`);
     if (!wantSide) {
       check(`${name} Tab 栏悬浮在底部（不贴边）`, info.bottomGap >= 8, `间距=${info.bottomGap}px`);
     }
@@ -193,6 +194,15 @@ async function main() {
   console.log('\n=== 2.5 手机端轮播封面 + 凸透选中态 ===');
   await setViewport(390, 844);
   await sleep(1200);
+  // 封面来自站点 CDN，可能很慢：轮询等它真正加载完再断言
+  for (let i = 0; i < 40; i++) {
+    const ready = await evalJs(`(() => {
+      const a = document.querySelector('.hero-art');
+      return !!(a && a.complete && a.naturalWidth > 0 && a.classList.contains('loaded'));
+    })()`);
+    if (ready) break;
+    await sleep(500);
+  }
   const mob = await evalJs(`(() => {
     const art = document.querySelector('.hero-art');
     const bg = document.querySelector('.hero-bg');
@@ -221,7 +231,7 @@ async function main() {
   check('手机端封面有实际尺寸', mob.artW > 40 && mob.artH > 40, `${mob.artW}x${mob.artH}`);
   check('手机端封面已加载并可见', mob.artLoaded && mob.artOpacity > 0.9, `opacity=${mob.artOpacity}`);
   check('手机端封面在轮播内且宽度合理', mob.artW < mob.slideW * 0.45, `art=${mob.artW} slide=${mob.slideW}`);
-  check('选中 tab 有凸起变换', /matrix/.test(mob.activeTransform), mob.activeTransform);
+  check('选中 tab 不做位移', mob.activeTransform === 'none' || !/matrix\(1, 0, 0, 1, 0, -/.test(mob.activeTransform), mob.activeTransform);
   check('选中 tab 有立体投影', mob.activeShadow && mob.activeShadow !== 'none');
   check('选中 tab 使用强调色渐变', /gradient/.test(mob.activeBg));
   await shot('home-mobile-carousel');
@@ -244,7 +254,12 @@ async function main() {
   check('全部标记 decoding=async', lazy.decoding === lazy.total, `${lazy.decoding}/${lazy.total}`);
   check('图片加载完成后淡入', lazy.loaded > 0, `loaded=${lazy.loaded}`);
   check('已加载的图片移除了骨架占位', lazy.mismatch === 0, `错配=${lazy.mismatch}`);
-  check('未进入视口的图片保持骨架占位（懒加载生效）', lazy.pending > 0, `待加载=${lazy.pending}`);
+  // 卡片少的时候全部都在视口内，这条断言不适用
+  if (lazy.total > 12) {
+    check('未进入视口的图片保持骨架占位（懒加载生效）', lazy.pending > 0, `待加载=${lazy.pending}`);
+  } else {
+    check('卡片较少时全部进入视口（跳过懒加载断言）', lazy.pending === 0, `total=${lazy.total}`);
+  }
 
   console.log('\n=== 4. 骨架屏 / 加载图标 ===');
   const skel = await evalJs(`(() => {

@@ -73,7 +73,7 @@
 | 搜索 | 优先服务端搜索，静态插件自动降级为本地过滤 |
 | 配置 | 自动渲染 manifest 声明的 `config` 项 |
 | 换插件 | 「插件」页点条目即可切换任意插件 |
-| **Tab 栏** | 悬浮**胶囊形**毛玻璃条：首页 / 搜索 / 插件 / 设置，四个都是独立页面（hash 路由），无图标；每个 tab 是**凸透镜**按钮（径向高光 + 顶/底内阴影 + 外投影），选中项用强调色并向上凸起 |
+| **Tab 栏** | iOS **液态玻璃**风格：悬浮圆角玻璃条 + 一排**圆形磨砂透镜**（自带 backdrop blur 折射），选中项是**被染上强调色的那颗透镜**，不做任何位移 |
 | **插件弹窗添加** | 「添加插件」弹窗 + 多行文本框，一行一个地址，支持批量添加 |
 | **顶部轮播图** | 首页顶部多图轮播：自动播放、左右按钮、指示点、触摸滑动；只有竖版封面时自动降级为「模糊底图 + 竖版海报」，**手机端同样显示竖版封面**（缩小后靠右，文字区收窄） |
 | **骨架屏** | 首页加载目录时显示骨架卡片 + 旋转加载图标，骨架动效为**透明度呼吸**（不做背景位移） |
@@ -82,19 +82,24 @@
 | **宽屏适配** | 屏幕 ≥640px 时 Tab 栏自动移到左侧竖排（纯 CSS `@media`，随窗口实时切换，无需刷新）；≥1024px 用完整尺寸侧栏 |
 | **沉浸详情** | 影视详情页隐藏顶栏，改为左上角玻璃悬浮返回键 |
 | **选集排序** | 详情页与播放页选集均支持正序 / 倒序一键切换（偏好本地持久保存） |
+| **详情页背景** | 详情页**不用封面图做背景**，改成固定深色渐变 + 一点点强调色光晕 |
+| **详情返回** | 详情页左上角返回键回到**来源列表**（首页 / 搜索结果），不会再退回播放页 |
+| **列表无角标** | 影视列表不再有长按/悬停出现的 ▶ 播放角标；触摸设备上卡片也不会粘住 hover 抬升 |
+| **禁止缩放** | `viewport` 加 `user-scalable=no` + `maximum-scale=1`，并用 `touch-action: pan-y` 掐掉双指缩放（iOS Safari 会忽略 user-scalable，见「已知限制」） |
+| **捏合调列数** | 影视列表上**双指捏合**可实时改变每行显示数量（2~6 列）；只在本次会话生效，**不写 localStorage**，转屏/改窗口后自动恢复自适应 |
 
 ### 宽屏是怎么做的
 
 **不靠 JS 监听 resize**，全部交给 CSS 媒体查询，浏览器原生实时响应：
 
 ```css
-/* 默认：底部悬浮的胶囊形玻璃条（左右留 12px，离底 10px） */
+/* 默认：底部悬浮的玻璃条（左右留 14px，离底 12px） */
 .tabbar {
-  position: fixed; left: 12px; right: 12px;
-  bottom: calc(10px + env(safe-area-inset-bottom, 0px));
-  height: 60px; padding: 6px;
-  border-radius: 999px;
-  backdrop-filter: blur(26px) saturate(190%);
+  position: fixed; left: 14px; right: 14px;
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  height: 64px; padding: 9px;
+  border-radius: 30px;
+  backdrop-filter: blur(24px) saturate(200%) brightness(1.08);
 }
 
 /* ≥640px：变成左侧竖排栏，主内容整体右移让位（手机横屏 667~932px 也能触发） */
@@ -103,30 +108,38 @@
   #header, #app { margin-left: var(--side-w); }
 }
 
-/* ≥1024px：侧栏用完整尺寸（84px / tab 66px） */
-@media (min-width: 1024px) { :root { --side-w: 84px; --side-item-h: 66px; } }
+/* ≥1024px：侧栏用完整尺寸（84px / 透镜 52px） */
+@media (min-width: 1024px) { :root { --side-w: 84px; --side-item-h: 52px; } }
 ```
 
 矮视口（手机横屏，高度 ≤460px）还会再压缩一档：横幅 240px、隐藏简介、tab 高 44px。
 
-### Tab 栏的「凸透」是怎么做的
+### Tab 栏的「鱼透感」是怎么做的
 
-每个 tab 按钮本身是一个玻璃透镜，靠三层阴影叠出立体感：
+每颗 tab 是**圆形磨砂透镜**：自己带一层 `backdrop-filter`，叠上镜面高光、边缘折射和厚度投影：
 
 ```css
 .tab-item {
-  border-radius: 999px;
-  background: radial-gradient(130% 100% at 50% 0%, rgba(255,255,255,.14), rgba(255,255,255,.02) 60%);
+  width: 46px; height: 46px; border-radius: 50%;
+  background: rgba(255,255,255,.10);
+  backdrop-filter: blur(10px) saturate(180%) brightness(1.1);
   box-shadow:
-    inset 0 1px 0 rgba(255,255,255,.16),   /* 顶部高光：球面反光 */
-    inset 0 -5px 10px rgba(0,0,0,.16),    /* 底部内阴影：球面收边 */
-    0 2px 6px rgba(0,0,0,.26);            /* 外投影：离开玻璃的厚度 */
+    inset 0 1px 1px rgba(255,255,255,.55),   /* 顶部高光：球面反光 */
+    inset 0 -1px 2px rgba(255,255,255,.16),  /* 底部收边 */
+    inset 0 0 14px rgba(255,255,255,.08),    /* 球体内部的漫射 */
+    0 3px 10px rgba(0,0,0,.34);              /* 外投影：离开玻璃的厚度 */
 }
-/* 选中项：强调色 + 向上凸起，像从玻璃里顶出来 */
+/* 边缘的斜向折射高光 */
+.tab-item::before {
+  content: ''; position: absolute; inset: 0; border-radius: 50%;
+  background: linear-gradient(140deg, rgba(255,255,255,.40), rgba(255,255,255,.05) 38%, transparent 64%);
+}
+/* 选中项：整颗透镜染上强调色（和参考图一致——只是变色，不位移） */
 .tab-item.active {
-  background: radial-gradient(...rgba(255,255,255,.45)...), linear-gradient(180deg, #6ea2ff, var(--accent));
-  transform: translateY(-5px);
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.55), 0 8px 18px rgba(79,140,255,.42);
+  background:
+    radial-gradient(125% 125% at 30% 6%, rgba(255,255,255,.62), rgba(255,255,255,.10) 46%, transparent 72%),
+    linear-gradient(180deg, #74a6ff 0%, var(--accent) 52%, #3c6fdd 100%);
+  box-shadow: inset 0 1px 1px rgba(255,255,255,.8), 0 6px 16px rgba(79,140,255,.5);
 }
 ```
 
@@ -154,8 +167,9 @@ node tools/verify_client.js      # 端到端：连插件、读目录、验搜索
 node tools/verify_addons.js      # 插件管理 / 弹窗 / Tab 页面结构自检（59 项）
 node tools/test_subtitles.js     # 单元：SRT→VTT 转换的 16 项边界情况
 node tools/pages-check.js        # 宽窄屏多页面布局实测（无头 Chrome 截图 + 探针）
-node tools/home-check.js         # 首页实测：断点 / 轮播 / 骨架屏 / 懒加载 / 滚动归零（65 项）
+node tools/home-check.js         # 首页实测：断点 / 轮播 / 骨架屏 / 懒加载 / 滚动归零（67 项）
 node tools/hero-art-probe.js     # 定点探测：手机端轮播竖版封面是否真的渲染出来
+node tools/ui-check.js           # UI 专项：详情返回 / 无封面背景 / 无播放角标 / 禁缩放 / 捏合调列数 / 液态玻璃 Tab（29 项）
 ```
 
 `verify_client.js` 会真实请求插件线上接口，覆盖 URL 编码、搜索降级、meta 解析、播放源解析、字幕下载、视频源 Range 请求。
@@ -213,6 +227,7 @@ web-player/
     ├── test_subtitles.js # 字幕转换单元测试
     ├── pages-check.js  # 宽窄屏多页面布局实测（无头 Chrome）
     ├── home-check.js   # 首页实测：断点/轮播/骨架屏/懒加载/滚动归零
+    ├── ui-check.js     # UI 专项：详情返回/禁缩放/捏合调列数/液态玻璃 Tab
     ├── hero-art-probe.js # 手机端轮播封面渲染定点探测
     ├── wide-check.js   # 视口宽度切换实测
     └── seed.html       # 测试用：写入插件配置后跳回首页
@@ -224,3 +239,4 @@ web-player/
 - **搜索降级**：静态插件没有服务端搜索，壳子会拉全量目录在本地过滤，界面会标注"已在本地过滤"。
 - **BT 种子无法直连**：`infoHash` 类型需要客户端内置的 BT 引擎，浏览器做不到。
 - **本地存储**：观看记录存在浏览器 localStorage，换设备不同步。
+- **iOS Safari 仍可缩放**：iOS 10 起 Safari 会忽略 `user-scalable=no`（无障碍要求），`touch-action: pan-y` 同样管不住它。Android Chrome 与桌面端已完全禁缩放。
